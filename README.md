@@ -183,9 +183,11 @@ these points in mind:
   Do **not** write `ProxyPass /sttweb http://127.0.0.1:8000/sttweb` — the app
   has no knowledge of the prefix (no root-path handling), so every request
   would 404.
-- **Use the trailing-slash URL** `https://example.com/sttweb/`. Apache
-  normally redirects `/sttweb` → `/sttweb/` automatically, but linking the
-  slash version directly avoids surprises.
+- **Use the trailing-slash URL** `https://example.com/sttweb/`. A request to
+  `/sttweb` (no slash) does **not** match `ProxyPass /sttweb/` — Apache serves
+  it from the DocumentRoot and returns its *own* 404 page (the request never
+  reaches the app). To make the slash-less URL work as well, add:
+  `RedirectMatch "^/sttweb$" "/sttweb/"` (mod_alias) to the virtual host.
 - **Rule order:** if the vhost has other `ProxyPass` rules (e.g. a catch-all
   `ProxyPass /`), the `/sttweb/` rule must come *first* — Apache evaluates
   them in order.
@@ -290,3 +292,8 @@ sttweb/
   credentials for the site (browser-specific).
 - **413 from Apache on large uploads** — raise `LimitRequestBody` for the
   virtual host (see proxy config above).
+- **404 for `https://host/sttweb` (no trailing slash), but the app works for
+  `https://host/sttweb/`** — `ProxyPass /sttweb/` only matches paths that
+  *start with* `/sttweb/`; the slash-less URL falls through to the
+  DocumentRoot. Use the slash version, or add the `RedirectMatch` shown in
+  the Apache section.
