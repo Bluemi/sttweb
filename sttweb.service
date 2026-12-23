@@ -1,0 +1,32 @@
+# systemd unit that runs sttweb as a Docker container via docker compose.
+#
+# Installation (adjust WorkingDirectory if you place the project elsewhere):
+#   sudo cp sttweb.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now sttweb
+#
+# Notes:
+# - `docker compose` runs from WorkingDirectory, so docker-compose.yml and
+#   .env (STTWEB_PASSWORD, ...) are picked up automatically.
+# - There is no start timeout: the first `up -d` builds the image, which
+#   can take several minutes.
+# - Container crashes between service actions are handled by the
+#   `restart: unless-stopped` policy in docker-compose.yml.
+
+[Unit]
+Description=sttweb - speech-to-text web app (Parakeet TDT, Docker container)
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+# Directory containing docker-compose.yml and .env - adapt if needed:
+WorkingDirectory=/opt/sttweb
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=0
+ExecStart=docker compose up -d --remove-orphans
+ExecStop=docker compose down
+
+[Install]
+WantedBy=multi-user.target

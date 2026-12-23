@@ -47,6 +47,46 @@ only; Apache on the same host proxies to it — see below).
 > finished. The model is cached in the `hf-cache` Docker volume, so
 > rebuilds/restarts do not re-download it.
 
+### Auto-start at boot with systemd
+
+The `sttweb.service` file (repo root) runs the compose stack as a systemd
+service. Put the project where it should live (e.g. `/opt/sttweb`, including
+your `.env`) and install the unit:
+
+```bash
+cd /opt/sttweb                 # project directory (docker-compose.yml + .env)
+docker compose build           # optional — the first start builds the image anyway
+
+sudo cp sttweb.service /etc/systemd/system/
+# edit WorkingDirectory= in the unit if you used a different path
+sudo systemctl daemon-reload
+sudo systemctl enable --now sttweb
+```
+
+Manage it like any other service:
+
+```bash
+systemctl status sttweb
+systemctl restart sttweb
+journalctl -u sttweb -f        # service log (start/stop actions)
+docker compose logs -f         # container log (run from the project directory)
+```
+
+Details:
+
+- The unit starts the container after `docker.service` and the network are up;
+  `systemctl stop sttweb` runs `docker compose down` — the model cache volume
+  survives.
+- `TimeoutStartSec=0`: the first start can take minutes while the image is
+  built.
+- Crashes *between* service actions are handled by the container's
+  `restart: unless-stopped` policy; even without systemd, the container then
+  comes back when the Docker daemon starts.
+- The unit assumes the Compose v2 plugin (`docker compose`). If your system
+  only has the legacy `docker-compose` binary, adjust the two `Exec` lines.
+- It runs as root (the default). If you prefer a dedicated user, add it to the
+  `docker` group and set `User=` in the unit.
+
 ## Quick start (local Python, with [uv](https://docs.astral.sh/uv/))
 
 ```bash
