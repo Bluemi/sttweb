@@ -168,15 +168,33 @@ a2enmod proxy proxy_http headers ssl
 </VirtualHost>
 ```
 
-**Under a sub-path** (e.g. `https://example.com/stt/`):
+**Under a sub-path** (e.g. `https://example.com/sttweb/`):
 
 ```apache
-    ProxyPass        /stt/ http://127.0.0.1:8000/ retry=1 timeout=600
-    ProxyPassReverse /stt/ http://127.0.0.1:8000/
+    ProxyPass        /sttweb/ http://127.0.0.1:8000/ retry=1 timeout=600
+    ProxyPassReverse /sttweb/ http://127.0.0.1:8000/
 ```
 
-Access it via `https://example.com/stt/` (with trailing slash). The web UI uses
-relative URLs, so both variants work without any app configuration.
+The web UI uses relative URLs, so no app configuration is needed — but keep
+these points in mind:
+
+- **The trailing slash on both sides matters.** `ProxyPass /sttweb/
+  http://127.0.0.1:8000/` *strips* the prefix: the app never sees `/sttweb`.
+  Do **not** write `ProxyPass /sttweb http://127.0.0.1:8000/sttweb` — the app
+  has no knowledge of the prefix (no root-path handling), so every request
+  would 404.
+- **Use the trailing-slash URL** `https://example.com/sttweb/`. Apache
+  normally redirects `/sttweb` → `/sttweb/` automatically, but linking the
+  slash version directly avoids surprises.
+- **Rule order:** if the vhost has other `ProxyPass` rules (e.g. a catch-all
+  `ProxyPass /`), the `/sttweb/` rule must come *first* — Apache evaluates
+  them in order.
+- The health endpoint is then at `https://example.com/sttweb/api/health`
+  (unauthenticated, same as at the root).
+- No WebSocket configuration is needed — the app uses plain HTTP only.
+- Minor: the built-in API docs (`/sttweb/docs`) cannot load their OpenAPI
+  schema under a sub-path (FastAPI generates absolute URLs there). The app
+  itself is unaffected; use the HTTP API section (curl) instead.
 
 The proxy target `http://127.0.0.1:8000` assumes the default published port;
 if you changed `STTWEB_HOST_PORT` (see Docker quick start), use that port
