@@ -10,6 +10,8 @@ A small web app for speech-to-text transcription, powered by NVIDIA's
   (mp3, m4a, wav, ogg, webm/opus, … — anything ffmpeg can decode)
 - Automatic language detection (25 European languages), punctuation and
   capitalization included
+- German/English user interface (German by default; toggle button in the top
+  right) — only the UI is translated, the transcription always auto-detects
 - **Word-level timestamps**: click any word in the transcript to jump to that
   point in the audio; the currently spoken word is highlighted during playback
 - Editable transcript + copy-to-clipboard

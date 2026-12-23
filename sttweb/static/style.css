@@ -33,6 +33,21 @@ h2 { margin: 0 0 0.75rem; font-size: 1.1rem; }
 
 .sub { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; }
 
+.header-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lang-btn {
+  flex-shrink: 0;
+  margin-top: 0.3rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);

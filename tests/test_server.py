@@ -112,7 +112,7 @@ def test_static_ui_is_served(client_factory):
     client = client_factory()
     resp = client.get("/")
     assert resp.status_code == 200
-    assert "Speech to Text" in resp.text
+    assert "Sprache-zu-Text" in resp.text
     assert client.get("/app.js").status_code == 200
     assert client.get("/style.css").status_code == 200
 

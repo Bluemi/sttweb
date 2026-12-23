@@ -17,6 +17,122 @@ const sourceInfo = $("source-info");
 const recordTimer = $("record-timer");
 const editHint = $("edit-hint");
 const serverStatus = $("server-status");
+const langBtn = $("lang-btn");
+
+/* --------------------------------------------------------------------- i18n */
+
+// Only the UI language is switched; the transcription itself always
+// auto-detects the spoken language on the server.
+const LANG_KEY = "sttweb-lang";
+
+function readSavedLang() {
+  try { return localStorage.getItem(LANG_KEY); } catch { return null; }
+}
+
+let lang = readSavedLang() === "en" ? "en" : "de";   // German is the default
+
+const I18N = {
+  de: {
+    page_title: "Sprache-zu-Text · sttweb",
+    heading: "Sprache-zu-Text",
+    audio_source: "1. Audioquelle",
+    upload_file: "📂 Audiodatei hochladen",
+    transcribe_again: "↻ Erneut transkribieren",
+    transcript_heading: "2. Transkription",
+    record_microphone: "Mikrofon aufnehmen",
+    stop_recording: "Aufnahme beenden",
+    copy_transcript: "📋 Transkription kopieren",
+    edit: "Bearbeiten",
+    done_editing: "Fertig bearbeiten",
+    edit_hint: "Bearbeitungsmodus: Korrigieren Sie den Text bei Bedarf und klicken Sie dann auf „Fertig bearbeiten“. Die Wort-Zeitstempel beziehen sich weiterhin auf das Original-Audio.",
+    footer_hint: "Ein Klick auf ein Wort springt zu dieser Stelle im Audio. Für das Mikrofon aufnehmen ist HTTPS (oder localhost) erforderlich.",
+    model_ready: "Modell bereit ({device})",
+    model_loading: "Modell wird noch geladen — die erste Transkription kann einen Moment dauern",
+    server_unreachable: "Server nicht erreichbar",
+    rec_https_required: "Für die Mikrofon-Aufnahme ist HTTPS (oder localhost) erforderlich. Bitte laden Sie stattdessen eine Audiodatei hoch.",
+    mic_denied: "Zugriff auf das Mikrofon wurde verweigert: {msg}",
+    recording_hint: "Aufnahme läuft… Klick auf „Aufnahme beenden“, wenn Sie fertig sind.",
+    source_mic: "Mikrofon-Aufnahme",
+    transcribing: "Transkribiere… bei langen Dateien kann das eine Weile dauern.",
+    done_in: "Fertig in {seconds} s. Ein Klick auf ein Wort springt zu dieser Stelle im Audio.",
+    done_no_speech: "Fertig, aber im Audio wurde keine Sprache erkannt.",
+    transcribe_failed: "Transkription fehlgeschlagen: {detail}",
+    empty_transcript: "(leere Transkription)",
+    copied: "Transkription in die Zwischenablage kopiert.",
+    copy_denied: "Kopieren nicht möglich — der Browser hat den Zugriff auf die Zwischenablage abgelehnt.",
+    switch_lang: "Sprache wechseln",
+  },
+  en: {
+    page_title: "Speech to Text · sttweb",
+    heading: "Speech to Text",
+    audio_source: "1. Audio source",
+    upload_file: "📂 Upload audio file",
+    transcribe_again: "↻ Transcribe again",
+    transcript_heading: "2. Transcript",
+    record_microphone: "Record microphone",
+    stop_recording: "Stop recording",
+    copy_transcript: "📋 Copy transcript",
+    edit: "Edit",
+    done_editing: "Done editing",
+    edit_hint: "Edit mode: fix the text as needed, then click “Done editing”. Word timestamps keep referring to the original audio.",
+    footer_hint: "Click any word to jump to that point in the audio. Recording the microphone requires HTTPS (or localhost).",
+    model_ready: "model ready ({device})",
+    model_loading: "model is still loading — the first transcription may take a moment",
+    server_unreachable: "server unreachable",
+    rec_https_required: "Microphone recording requires HTTPS (or localhost). Please upload an audio file instead.",
+    mic_denied: "Microphone access was denied: {msg}",
+    recording_hint: "Recording… click “Stop recording” when you are done.",
+    source_mic: "Microphone recording",
+    transcribing: "Transcribing… this can take a while for long files.",
+    done_in: "Done in {seconds} s. Click any word to jump to that point in the audio.",
+    done_no_speech: "Done, but no speech was detected in the audio.",
+    transcribe_failed: "Transcription failed: {detail}",
+    empty_transcript: "(empty transcript)",
+    copied: "Transcript copied to the clipboard.",
+    copy_denied: "Could not copy — clipboard access was denied by the browser.",
+    switch_lang: "Switch language",
+  },
+};
+
+function t(key) {
+  return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+}
+
+function formatMsg(key, params) {
+  let msg = t(key);
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      msg = msg.replaceAll("{" + name + "}", value);
+    }
+  }
+  return msg;
+}
+
+langBtn.addEventListener("click", () => {
+  lang = lang === "de" ? "en" : "de";
+  try { localStorage.setItem(LANG_KEY, lang); } catch { /* e.g. private mode */ }
+  applyLang();
+});
+
+// Re-renders all UI text: static markup, dynamic status messages, button
+// labels and async results that are already on screen. The transcript itself
+// is user data (spoken language) and is never translated.
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.title = t("page_title");
+  for (const el of document.querySelectorAll("[data-i18n]")) {
+    el.textContent = t(el.dataset.i18n);
+  }
+  langBtn.textContent = lang === "de" ? "English" : "Deutsch";
+  langBtn.title = t("switch_lang");
+  langBtn.setAttribute("aria-label", t("switch_lang"));
+  updateRecordBtnLabel();
+  updateEditBtnLabel();
+  if (lastStatus) setStatus(lastStatus.key, lastStatus.params, lastStatus.kind);
+  if (transcriptRendered && !words.length) transcriptEl.textContent = t("empty_transcript");
+  refreshSourceInfo();
+  checkServer();
+}
 
 let audioBlob = null;
 let objectUrl = null;
@@ -24,6 +140,7 @@ let words = [];        // [{word, start, end}, ...] sorted by start
 let wordEls = [];      // matching <span> elements
 let currentWordEl = null;
 let editMode = false;
+let transcriptRendered = false;   // renderTranscript() ran at least once
 
 let mediaRecorder = null;
 let recChunks = [];
@@ -38,18 +155,22 @@ async function checkServer() {
     const resp = await fetch(ROOT + "api/health");
     const info = await resp.json();
     serverStatus.textContent = info.model_loaded
-      ? `model ready (${info.device})`
-      : "model is still loading — the first transcription may take a moment";
+      ? formatMsg("model_ready", { device: info.device })
+      : t("model_loading");
   } catch {
-    serverStatus.textContent = "server unreachable";
+    serverStatus.textContent = t("server_unreachable");
   }
 }
-checkServer();
+// checkServer() is (re-)run by applyLang() at startup and on language switch.
 
 /* ------------------------------------------------------------ status messages */
 
-function setStatus(message, kind = "info") {
-  statusEl.textContent = message || "";
+let lastStatus = null;  // {key, params, kind} — kept so applyLang() can re-translate it
+
+function setStatus(key, params = null, kind = "info") {
+  lastStatus = key ? { key, params, kind } : null;
+  const message = key ? formatMsg(key, params) : "";
+  statusEl.textContent = message;
   statusEl.className = "status " + kind + (message ? "" : " hidden");
 }
 
@@ -61,20 +182,32 @@ function formatBytes(n) {
   return (n / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-function setSource(blob, label) {
+let sourceInfoState = null;  // {label, labelKey, bytes, duration}
+
+function setSource(blob, label, labelKey = null) {
   audioBlob = blob;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(blob);
   player.src = objectUrl;
   player.classList.remove("hidden");
-  sourceInfo.textContent = `${label} · ${formatBytes(blob.size)}`;
+  sourceInfoState = { label, labelKey, bytes: blob.size, duration: null };
+  refreshSourceInfo();
   transcribeBtn.classList.remove("hidden");
   transcribeCurrent();
 }
 
+function refreshSourceInfo() {
+  if (!sourceInfoState) return;
+  const label = sourceInfoState.labelKey ? t(sourceInfoState.labelKey) : sourceInfoState.label;
+  let text = `${label} · ${formatBytes(sourceInfoState.bytes)}`;
+  if (sourceInfoState.duration != null) text += ` · ${sourceInfoState.duration.toFixed(1)} s`;
+  sourceInfo.textContent = text;
+}
+
 player.addEventListener("loadedmetadata", () => {
-  if (isFinite(player.duration)) {
-    sourceInfo.textContent += ` · ${player.duration.toFixed(1)} s`;
+  if (isFinite(player.duration) && sourceInfoState) {
+    sourceInfoState.duration = player.duration;
+    refreshSourceInfo();
   }
 });
 
@@ -98,15 +231,14 @@ recordBtn.addEventListener("click", () => {
 
 async function startRecording() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setStatus("Microphone recording requires HTTPS (or localhost). " +
-              "Please upload an audio file instead.", "error");
+    setStatus("rec_https_required", null, "error");
     return;
   }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
-    setStatus("Microphone access was denied: " + err.message, "error");
+    setStatus("mic_denied", { msg: err.message }, "error");
     return;
   }
 
@@ -116,13 +248,13 @@ async function startRecording() {
     if (e.data.size) recChunks.push(e.data);
   });
   mediaRecorder.addEventListener("stop", () => {
-    stream.getTracks().forEach((t) => t.stop());
+    stream.getTracks().forEach((track) => track.stop());
     clearInterval(recTimerId);
     recordTimer.classList.add("hidden");
-    recordBtn.innerHTML = "&#127908; Record microphone";
     recordBtn.classList.remove("danger");
+    updateRecordBtnLabel();
     const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-    setSource(blob, "Microphone recording");
+    setSource(blob, null, "source_mic");
   });
   mediaRecorder.start();
 
@@ -130,9 +262,16 @@ async function startRecording() {
   updateTimer();
   recTimerId = setInterval(() => { recSeconds += 1; updateTimer(); }, 1000);
   recordTimer.classList.remove("hidden");
-  recordBtn.innerHTML = "&#9209; Stop recording";
   recordBtn.classList.add("danger");
-  setStatus("Recording… click “Stop recording” when you are done.", "info");
+  updateRecordBtnLabel();
+  setStatus("recording_hint", null, "info");
+}
+
+function updateRecordBtnLabel() {
+  const recording = mediaRecorder && mediaRecorder.state === "recording";
+  recordBtn.innerHTML = recording
+    ? "&#9209; " + t("stop_recording")
+    : "&#127908; " + t("record_microphone");
 }
 
 function updateTimer() {
@@ -147,7 +286,7 @@ transcribeBtn.addEventListener("click", transcribeCurrent);
 
 async function transcribeCurrent() {
   if (!audioBlob) return;
-  setStatus("Transcribing… this can take a while for long files.", "busy");
+  setStatus("transcribing", null, "busy");
   editBtn.classList.add("hidden");
   copyBtn.classList.add("hidden");
   transcriptEl.textContent = "";
@@ -176,21 +315,21 @@ async function transcribeCurrent() {
     words = data.words || [];
     renderTranscript();
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    setStatus(
-      words.length
-        ? `Done in ${seconds} s. Click any word to jump to that point in the audio.`
-        : "Done, but no speech was detected in the audio.",
-      "info"
-    );
+    if (words.length) {
+      setStatus("done_in", { seconds }, "info");
+    } else {
+      setStatus("done_no_speech", null, "info");
+    }
   } catch (err) {
     if (myId === transcribeId) {
-      setStatus("Transcription failed: " + err.message, "error");
+      setStatus("transcribe_failed", { detail: err.message }, "error");
     }
   }
 }
 
 function renderTranscript() {
   setEditMode(false);
+  transcriptRendered = true;
   transcriptEl.innerHTML = "";
   wordEls = [];
   for (const w of words) {
@@ -203,14 +342,14 @@ function renderTranscript() {
     transcriptEl.appendChild(document.createTextNode(" "));
     wordEls.push(span);
   }
-  if (!words.length) transcriptEl.textContent = "(empty transcript)";
+  if (!words.length) transcriptEl.textContent = t("empty_transcript");
   editBtn.classList.toggle("hidden", !words.length);
   copyBtn.classList.toggle("hidden", !words.length);
 }
 
-function fmtTime(t) {
-  const m = Math.floor(t / 60);
-  const s = (t % 60).toFixed(1).padStart(4, "0");
+function fmtTime(time) {
+  const m = Math.floor(time / 60);
+  const s = (time % 60).toFixed(1).padStart(4, "0");
   return `${m}:${s}`;
 }
 
@@ -228,14 +367,14 @@ transcriptEl.addEventListener("click", (e) => {
 
 player.addEventListener("timeupdate", () => {
   if (editMode || !words.length) return;
-  const t = player.currentTime;
+  const time = player.currentTime;
   let idx = -1;
   for (let i = 0; i < words.length; i += 1) {
-    if (words[i].start <= t + 0.05) idx = i;
+    if (words[i].start <= time + 0.05) idx = i;
     else break;
   }
   // Drop the highlight during long silences.
-  if (idx >= 0 && t - words[idx].end > 1.0) idx = -1;
+  if (idx >= 0 && time - words[idx].end > 1.0) idx = -1;
   setCurrentWordEl(idx >= 0 ? wordEls[idx] : null);
 });
 
@@ -257,7 +396,7 @@ function setEditMode(on) {
   editMode = on;
   transcriptEl.contentEditable = on ? "true" : "false";
   transcriptEl.classList.toggle("editing", on);
-  editBtn.innerHTML = on ? "&#9989; Done editing" : "&#9999;&#65039; Edit";
+  updateEditBtnLabel();
   editHint.classList.toggle("hidden", !on);
   if (on) {
     setCurrentWordEl(null);
@@ -265,11 +404,19 @@ function setEditMode(on) {
   }
 }
 
+function updateEditBtnLabel() {
+  editBtn.innerHTML = editMode ? "&#9989; " + t("done_editing") : "&#9999;&#65039; " + t("edit");
+}
+
 copyBtn.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(transcriptEl.innerText);
-    setStatus("Transcript copied to the clipboard.", "info");
+    setStatus("copied", null, "info");
   } catch {
-    setStatus("Could not copy — clipboard access was denied by the browser.", "error");
+    setStatus("copy_denied", null, "error");
   }
 });
+
+/* --------------------------------------------------------------------- init */
+
+applyLang();   // applies the saved language (German by default) and checks the server
