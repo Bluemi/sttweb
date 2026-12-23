@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Speech to Text &middot; sttweb</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Speech to Text</h1>
+    <p class="sub">NVIDIA Parakeet TDT 0.6B v3 &middot; <span id="server-status">checking server&hellip;</span></p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>1. Audio source</h2>
+      <div class="row">
+        <button id="record-btn" class="primary" type="button">&#127908; Record microphone</button>
+        <span id="record-timer" class="timer hidden">0:00</span>
+        <label class="file-btn" for="file-input">&#128193; Upload audio file</label>
+        <input type="file" id="file-input" accept="audio/*,video/*" hidden>
+        <button id="transcribe-btn" class="hidden" type="button">&#8635; Transcribe again</button>
+      </div>
+      <p id="source-info" class="muted"></p>
+      <audio id="player" controls class="hidden"></audio>
+    </section>
+
+    <section class="panel">
+      <h2>2. Transcript</h2>
+      <div id="status" class="status hidden"></div>
+      <div class="row">
+        <button id="edit-btn" class="hidden" type="button">&#9999;&#65039; Edit</button>
+        <button id="copy-btn" class="hidden" type="button">&#128203; Copy transcript</button>
+      </div>
+      <div id="transcript" class="transcript" aria-live="polite"></div>
+      <p id="edit-hint" class="muted hint hidden">
+        Edit mode: fix the text as needed, then click &ldquo;Done editing&rdquo;.
+        Word timestamps keep referring to the original audio.
+      </p>
+    </section>
+  </main>
+
+  <footer class="muted">
+    Click any word to jump to that point in the audio. Recording the microphone
+    requires HTTPS (or localhost).
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

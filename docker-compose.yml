@@ -1,0 +1,31 @@
+services:
+  sttweb:
+    build: .
+    # Published on localhost only; Apache (on the same host) reverse-proxies
+    # to http://127.0.0.1:8000. If Apache runs on a different machine,
+    # change this to "8000:8000" and restrict access with a firewall.
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Set these in a .env file next to docker-compose.yml (see .env.example).
+      STTWEB_PASSWORD: ${STTWEB_PASSWORD:-}
+      STTWEB_USERNAME: ${STTWEB_USERNAME:-sttweb}
+      # Optional tuning:
+      # STTWEB_CHUNK_SECONDS: "300"     # length of audio chunks for long recordings
+      # STTWEB_MAX_SECONDS: "3600"      # reject audio longer than this (0 = unlimited)
+      # STTWEB_MAX_UPLOAD_MB: "200"     # reject uploads larger than this
+      # STTWEB_DTYPE: "auto"            # auto | fp16 | bf16 | fp32
+    volumes:
+      # Caches the downloaded model (~2.4 GB) across container rebuilds.
+      - hf-cache:/data/hf
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  hf-cache:

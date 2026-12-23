@@ -1,5 +1,187 @@
 # sttweb
 
-Template for python projects.
+A small web app for speech-to-text transcription, powered by NVIDIA's
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) model
+(Hugging Face Transformers backend).
 
-Execute `init-project.sh "<your project name>"` to name everything correctly.
+**Features**
+
+- Record microphone audio in the browser **or** upload an audio file
+  (mp3, m4a, wav, ogg, webm/opus, … — anything ffmpeg can decode)
+- Automatic language detection (25 European languages), punctuation and
+  capitalization included
+- **Word-level timestamps**: click any word in the transcript to jump to that
+  point in the audio; the currently spoken word is highlighted during playback
+- Editable transcript + copy-to-clipboard
+- Long recordings are transcribed in chunks (keeps memory bounded on a 16 GB GPU)
+- Optional password protection (HTTP Basic auth) for public deployment
+- Audio is never stored server-side — playback uses the browser's local copy of
+  the file/recording
+- The model is pre-loaded in the background at startup; `/api/health` reports
+  when it is ready
+- Docker image + compose file with NVIDIA GPU support; runs comfortably on a
+  T4 (16 GB VRAM, ~2–4 GB used in fp16)
+
+## Requirements
+
+- **GPU server:** NVIDIA driver ≥ 525 (CUDA 12 capable), Docker +
+  [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+- **Local (without Docker):** Python ≥ 3.11, `ffmpeg` on PATH, and a CUDA
+  toolkit-compatible NVIDIA driver for GPU inference (CPU-only inference also
+  works for short clips — see GPU notes)
+
+## Quick start (Docker, recommended)
+
+```bash
+cp .env.example .env        # then edit .env and set STTWEB_PASSWORD!
+docker compose up -d --build
+docker compose logs -f      # first start downloads the model (~2.4 GB, cached in a volume)
+```
+
+Open <http://localhost:8000> (the compose file publishes the port on localhost
+only; Apache on the same host proxies to it — see below).
+
+> **Note:** the first startup downloads the model from Hugging Face. The server
+> answers `/api/health` immediately (`"model_loaded": false` while the model is
+> still warming up), and the first transcription request waits until loading
+> finished. The model is cached in the `hf-cache` Docker volume, so
+> rebuilds/restarts do not re-download it.
+
+## Quick start (local Python)
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .                     # pulls CUDA-enabled torch by default
+# CPU-only torch (smaller download):
+# pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+sudo apt install ffmpeg              # required for decoding uploaded audio
+
+STTWEB_PASSWORD=change-me ./run.sh r # or: python -m sttweb --port 8000
+```
+
+Then open <http://127.0.0.1:8000>. After `pip install -e .` the `sttweb`
+console script is available as well.
+
+`./run.sh` helpers: `r` = run server, `t` = run tests, `d` = docker compose up.
+
+## Apache reverse proxy
+
+Enable the proxy modules once:
+
+```bash
+a2enmod proxy proxy_http headers ssl
+```
+
+**Whole virtual host** (e.g. `https://stt.example.com`):
+
+```apache
+<VirtualHost *:443>
+    ServerName stt.example.com
+    # ... your SSL configuration ...
+
+    ProxyPreserveHost On
+    ProxyPass        / http://127.0.0.1:8000/ retry=1 timeout=600
+    ProxyPassReverse / http://127.0.0.1:8000/
+
+    # Transcriptions of long files can take minutes:
+    ProxyTimeout 900
+    # If you globally limit request bodies, raise it for this vhost:
+    LimitRequestBody 0
+</VirtualHost>
+```
+
+**Under a sub-path** (e.g. `https://example.com/stt/`):
+
+```apache
+    ProxyPass        /stt/ http://127.0.0.1:8000/ retry=1 timeout=600
+    ProxyPassReverse /stt/ http://127.0.0.1:8000/
+```
+
+Access it via `https://example.com/stt/` (with trailing slash). The web UI uses
+relative URLs, so both variants work without any app configuration.
+
+**HTTPS is required for microphone recording** (browsers only allow
+`getUserMedia` in secure contexts; `http://localhost` is exempt). File upload
+also works over plain HTTP.
+
+The app handles authentication itself (Basic auth dialog in the browser), so no
+Apache auth configuration is needed. `/api/health` is intentionally not
+protected (for monitoring/health checks).
+
+## Configuration (environment variables)
+
+| Variable              | Default                      | Meaning                                            |
+|-----------------------|------------------------------|----------------------------------------------------|
+| `STTWEB_HOST`         | `127.0.0.1`                  | Bind address (Dockerfile sets `0.0.0.0`)           |
+| `STTWEB_PORT`         | `8000`                       | Bind port                                          |
+| `STTWEB_MODEL`        | `nvidia/parakeet-tdt-0.6b-v3`| Hugging Face model id                              |
+| `STTWEB_DEVICE`       | `auto`                       | `auto`, `cpu` or `cuda`                            |
+| `STTWEB_DTYPE`        | `auto`                       | `auto` (fp16/bf16 on GPU, fp32 on CPU), `fp16`, `bf16`, `fp32` |
+| `STTWEB_PASSWORD`     | *(empty)*                    | Password for Basic auth; **empty disables auth**   |
+| `STTWEB_USERNAME`     | `sttweb`                     | Username for Basic auth                            |
+| `STTWEB_CHUNK_SECONDS`| `300`                        | Long audio is split into chunks of this length     |
+| `STTWEB_MAX_SECONDS`  | `3600`                       | Reject audio longer than this (`0` = unlimited)    |
+| `STTWEB_MAX_UPLOAD_MB`| `200`                        | Reject uploads larger than this                    |
+| `STTWEB_LOG_LEVEL`    | `info`                       | `debug`, `info`, `warning`, …                      |
+| `HF_HOME`             | `~/.cache/huggingface`       | Where the model is downloaded to                   |
+
+Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
+
+## GPU notes (T4, 16 GB VRAM)
+
+- The model (~0.6 B parameters) uses fp16 on a T4 (bf16 requires Ampere+),
+  occupying roughly 2–4 GB including activations — plenty of headroom.
+- Attention is O(n²) in the encoded audio length, so long files are processed
+  in `STTWEB_CHUNK_SECONDS`-sized chunks (default 5 minutes). If you have
+  enough VRAM headroom you can raise it (e.g. `600`) for fewer chunk
+  boundaries; lower it if you ever see OOM errors.
+- Measured: a 7.4 s clip transcribed in ~1 s on a 12-core CPU (fp32) after
+  model load. CPU cost grows quadratically with audio length, so use the GPU
+  for long recordings.
+- Transcriptions are serialized (one at a time) — appropriate for a single
+  user / small team. Run a single uvicorn worker (the default); do not scale
+  with `--workers` unless each worker gets its own GPU memory budget.
+
+## HTTP API
+
+- `GET /api/health` → `{"status": "ok", "model_loaded": bool, "device": str, "model_id": str}`
+- `POST /api/transcribe` — body: raw audio bytes (any ffmpeg-decodable format)
+  → `{"text": str, "words": [{"word": str, "start": float, "end": float}, ...], "duration": float}`
+  (timestamps in seconds, relative to the start of the audio)
+- Requests are queued and executed one at a time (single GPU); while the model
+  is still loading, the first request waits for the load to finish.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+./run.sh t        # pytest (audio-decoding tests are skipped if ffmpeg is absent)
+```
+
+Tests use a fake transcriber, so no model/GPU is needed.
+
+Project layout:
+
+```
+sttweb/
+  config.py       # environment-based settings
+  audio.py        # ffmpeg decoding (-> 16 kHz mono float32) + chunking
+  transcribe.py   # Parakeet model wrapper, token -> word timestamps
+  server.py       # FastAPI app: auth, API, static UI
+  cli/main.py     # `python -m sttweb` entry point
+  static/         # web UI (index.html, app.js, style.css)
+```
+
+## Troubleshooting
+
+- **"ffmpeg was not found"** — install ffmpeg on the host (or use the Docker
+  image, which bundles it).
+- **`torch.cuda.is_available()` is False in Docker** — check that the
+  [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+  is installed and that `docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi`
+  works. The host driver must be ≥ 525 for the CUDA 12 wheels pip installs.
+- **Browser login dialog repeats after wrong password** — clear stored
+  credentials for the site (browser-specific).
+- **413 from Apache on large uploads** — raise `LimitRequestBody` for the
+  virtual host (see proxy config above).
