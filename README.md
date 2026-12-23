@@ -24,11 +24,14 @@ A small web app for speech-to-text transcription, powered by NVIDIA's
 
 ## Requirements
 
-- **GPU server:** NVIDIA driver ≥ 525 (CUDA 12 capable), Docker +
-  [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-- **Local (without Docker):** Python ≥ 3.11, `ffmpeg` on PATH, and a CUDA
-  toolkit-compatible NVIDIA driver for GPU inference (CPU-only inference also
-  works for short clips — see GPU notes)
+- **GPU server:** NVIDIA driver ≥ 525 (CUDA 12), Docker +
+  [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+  The Docker image pins a CUDA 12.x torch build for this reason — the default
+  PyPI torch (2.16+) is built against CUDA 13 and would require driver ≥ 580.
+- **Local (without Docker):** Python ≥ 3.11, `ffmpeg` on PATH, and an NVIDIA
+  driver matching the torch build you install (CUDA 12.x wheels: ≥ 525; the
+  current default CUDA 13 wheels: ≥ 580 — see GPU notes). CPU-only inference
+  also works for short clips.
 
 ## Quick start (Docker, recommended)
 
@@ -122,7 +125,10 @@ Details:
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 uv venv                              # creates .venv (uses Python >= 3.11, or fetches one)
-uv pip install -e .                  # pulls CUDA-enabled torch by default
+# GPU driver in the CUDA 12 family (>= 525, e.g. 535)? Install the CUDA 12
+# torch build FIRST — `uv pip install -e .` then keeps it:
+# uv pip install torch==2.13.0+cu129 --index-url https://download.pytorch.org/whl/cu129
+uv pip install -e .                  # default torch is a CUDA 13 build (needs driver >= 580)
 # CPU-only torch (smaller download):
 # uv pip install torch --index-url https://download.pytorch.org/whl/cpu
 
@@ -247,6 +253,13 @@ Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
 - Transcriptions are serialized (one at a time) — appropriate for a single
   user / small team. Run a single uvicorn worker (the default); do not scale
   with `--workers` unless each worker gets its own GPU memory budget.
+- **Driver vs. torch CUDA version:** the default PyPI torch (2.16+) is built
+  against CUDA 13 and needs host driver ≥ 580. On older drivers (e.g. 535 /
+  CUDA 12.2) it logs *"CUDA initialization: The NVIDIA driver on your system
+  is too old"* and the app falls back to CPU (`STTWEB_DEVICE=auto`). The
+  Docker image pins `torch==2.13.0+cu129` (newest CUDA 12.x build), which runs
+  on the whole CUDA 12 driver family (≥ 525) — or update the host driver to
+  ≥ 580 and drop the pin. Verify with `/api/health` (`"device": "cuda"`).
 
 ## HTTP API
 
@@ -286,8 +299,16 @@ sttweb/
 - **`torch.cuda.is_available()` is False in Docker** — check that the
   [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   is installed and that `docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi`
-  works. The host driver must be ≥ 525 for the CUDA 12 wheels that are
-  installed by default.
+  works. The image pins a CUDA 12 torch build (driver ≥ 525); a default PyPI
+  torch install (CUDA 13) would need driver ≥ 580.
+- **"CUDA initialization: The NVIDIA driver on your system is too old (found
+  version 12020)"** at container start — the installed torch is a CUDA 13
+  build (needs driver ≥ 580) but the host driver only supports CUDA 12.2
+  (535.x). The app keeps working on CPU. Fix: rebuild with the current
+  Dockerfile (`docker compose build && docker compose up -d`; it pins
+  `torch==2.13.0+cu129`, which works with driver ≥ 525), or update the host
+  NVIDIA driver to ≥ 580. Check `/api/health` afterwards — `"device"` should
+  read `cuda`.
 - **Browser login dialog repeats after wrong password** — clear stored
   credentials for the site (browser-specific).
 - **413 from Apache on large uploads** — raise `LimitRequestBody` for the

@@ -9,8 +9,14 @@ WORKDIR /app
 
 COPY pyproject.toml README.md LICENSE ./
 COPY sttweb ./sttweb
-# Plain `pip install torch` pulls the CUDA 12 wheels, which work on the T4
-# when the container runtime is started with GPU access (nvidia-container-toolkit).
+# Torch is pinned to the newest CUDA 12.x build: it runs on any host driver
+# from the CUDA 12 family (>= 525, e.g. a T4 server with driver 535). The
+# default PyPI torch (2.16+) is built against CUDA 13 and needs driver >= 580;
+# on older drivers it logs "CUDA initialization: The NVIDIA driver on your
+# system is too old" and the app falls back to CPU. Once the server driver is
+# >= 580, this pin can be removed.
+RUN pip install --no-cache-dir torch==2.13.0+cu129 \
+        --index-url https://download.pytorch.org/whl/cu129
 RUN pip install --no-cache-dir .
 
 # Bind to all interfaces inside the container; the port is published by compose.
