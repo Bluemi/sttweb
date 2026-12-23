@@ -47,21 +47,30 @@ only; Apache on the same host proxies to it — see below).
 > finished. The model is cached in the `hf-cache` Docker volume, so
 > rebuilds/restarts do not re-download it.
 
-## Quick start (local Python)
+## Quick start (local Python, with [uv](https://docs.astral.sh/uv/))
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .                     # pulls CUDA-enabled torch by default
+# install uv, if you don't have it yet:
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+uv venv                              # creates .venv (uses Python >= 3.11, or fetches one)
+uv pip install -e .                  # pulls CUDA-enabled torch by default
 # CPU-only torch (smaller download):
-# pip install torch --index-url https://download.pytorch.org/whl/cpu
+# uv pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 sudo apt install ffmpeg              # required for decoding uploaded audio
 
+source .venv/bin/activate
 STTWEB_PASSWORD=change-me ./run.sh r # or: python -m sttweb --port 8000
 ```
 
-Then open <http://127.0.0.1:8000>. After `pip install -e .` the `sttweb`
-console script is available as well.
+Then open <http://127.0.0.1:8000>. After the install the `sttweb` console
+script is available as well.
+
+> **Note:** this project is installed with `uv pip` (the classic pip-compatible
+> interface) on purpose. Avoid `uv run`/`uv sync` for the CPU-only torch setup:
+> their environment sync would resolve torch from PyPI and replace the `+cpu`
+> build with the multi-GB CUDA wheels.
 
 `./run.sh` helpers: `r` = run server, `t` = run tests, `d` = docker compose up.
 
@@ -155,7 +164,8 @@ Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+uv pip install -e ".[dev]"
+source .venv/bin/activate
 ./run.sh t        # pytest (audio-decoding tests are skipped if ffmpeg is absent)
 ```
 
@@ -180,7 +190,8 @@ sttweb/
 - **`torch.cuda.is_available()` is False in Docker** — check that the
   [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   is installed and that `docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi`
-  works. The host driver must be ≥ 525 for the CUDA 12 wheels pip installs.
+  works. The host driver must be ≥ 525 for the CUDA 12 wheels that are
+  installed by default.
 - **Browser login dialog repeats after wrong password** — clear stored
   credentials for the site (browser-specific).
 - **413 from Apache on large uploads** — raise `LimitRequestBody` for the
