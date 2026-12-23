@@ -1,4 +1,4 @@
-# project_name
+# sttweb
 
 Template for python projects.
 

@@ -3,7 +3,7 @@
 case "$1" in
 	r)
 		shift
-		python3 project_name/cli/main.py "$@"
+		python3 sttweb/cli/main.py "$@"
 		;;
 	t)
 		shift
