@@ -47,6 +47,34 @@ only; Apache on the same host proxies to it — see below).
 > finished. The model is cached in the `hf-cache` Docker volume, so
 > rebuilds/restarts do not re-download it.
 
+### Change the published (host) port
+
+There are two ports involved:
+
+- **Inside the container:** the app listens on port `8000` (`STTWEB_PORT`,
+  set in the Dockerfile). There is usually no reason to change it.
+- **Outside the container (what matters for Apache):** the port the container
+  publishes on the host. Configure it in `.env`:
+
+```bash
+STTWEB_HOST_PORT=9000        # default: 8000
+```
+
+Then recreate the container — `docker compose up -d` detects the changed
+configuration and recreates it automatically:
+
+```bash
+docker compose up -d         # or, if you use the systemd unit: systemctl restart sttweb
+```
+
+If you changed the port, update the `ProxyPass`/`ProxyPassReverse` targets in
+your Apache config accordingly (see below).
+
+By default the port is published on `127.0.0.1` only. To expose it on all
+interfaces (e.g. when Apache runs on a *different* machine), edit the `ports:`
+entry in `docker-compose.yml` to `"8000:8000"` and restrict access with a
+firewall.
+
 ### Auto-start at boot with systemd
 
 The `sttweb.service` file (repo root) runs the compose stack as a systemd
@@ -150,6 +178,10 @@ a2enmod proxy proxy_http headers ssl
 Access it via `https://example.com/stt/` (with trailing slash). The web UI uses
 relative URLs, so both variants work without any app configuration.
 
+The proxy target `http://127.0.0.1:8000` assumes the default published port;
+if you changed `STTWEB_HOST_PORT` (see Docker quick start), use that port
+instead.
+
 **HTTPS is required for microphone recording** (browsers only allow
 `getUserMedia` in secure contexts; `http://localhost` is exempt). File upload
 also works over plain HTTP.
@@ -173,7 +205,11 @@ protected (for monitoring/health checks).
 | `STTWEB_MAX_SECONDS`  | `3600`                       | Reject audio longer than this (`0` = unlimited)    |
 | `STTWEB_MAX_UPLOAD_MB`| `200`                        | Reject uploads larger than this                    |
 | `STTWEB_LOG_LEVEL`    | `info`                       | `debug`, `info`, `warning`, …                      |
+| `STTWEB_HOST_PORT`\*  | `8000`                       | Host port published by docker compose (see Docker quick start) |
 | `HF_HOME`             | `~/.cache/huggingface`       | Where the model is downloaded to                   |
+
+\* Read by Docker Compose from `.env`, not by the app itself — the app always
+listens on `STTWEB_PORT` inside the container.
 
 Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
 

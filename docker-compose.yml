@@ -1,11 +1,14 @@
 services:
   sttweb:
     build: .
-    # Published on localhost only; Apache (on the same host) reverse-proxies
-    # to http://127.0.0.1:8000. If Apache runs on a different machine,
-    # change this to "8000:8000" and restrict access with a firewall.
+    # Left side: the port published on the HOST (what Apache proxies to),
+    # configurable via STTWEB_HOST_PORT in .env (default 8000).
+    # Right side: the port the app listens on INSIDE the container
+    # (STTWEB_PORT, set in the Dockerfile).
+    # Published on localhost only; if Apache runs on a different machine,
+    # change the binding to "8000:8000" and restrict access with a firewall.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${STTWEB_HOST_PORT:-8000}:8000"
     environment:
       # Set these in a .env file next to docker-compose.yml (see .env.example).
       STTWEB_PASSWORD: ${STTWEB_PASSWORD:-}
