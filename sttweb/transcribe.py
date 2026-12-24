@@ -18,6 +18,13 @@ from .config import Settings
 
 logger = logging.getLogger(__name__)
 
+# When trimming a leading music/silence intro, keep this much audio before the
+# first detected word so its onset is not cut off.
+LEADING_PAD_SECONDS = 0.25
+# Scan the beginning in short windows to locate the first word before running
+# the full transcription (or the trimmed retry).
+DETECT_WINDOW_SECONDS = 20.0
+
 
 @dataclass(frozen=True)
 class Word:
@@ -145,11 +152,63 @@ class Transcriber:
     # ---------------------------------------------------------- transcription
 
     def transcribe(self, audio: np.ndarray) -> TranscriptionResult:
-        """Transcribe 16 kHz mono float32 audio into text + word timestamps."""
+        """Transcribe 16 kHz mono float32 audio into text + word timestamps.
+
+        If the audio starts with non-speech (e.g. a music intro), the first
+        words are located with the same model and the leading part is trimmed
+        before transcribing the rest, so language detection is not thrown off
+        by the intro. Timestamps still refer to the original audio.
+        """
         if audio.size == 0:
             raise ValueError("audio is empty")
         self.load()
 
+        trim_seconds, words, scanned_samples = self._scan_for_leading_speech(audio)
+        if trim_seconds:
+            logger.info("First speech detected at %0.1f s - trimming %0.1f s of leading audio "
+                        "and transcribing again.", trim_seconds + LEADING_PAD_SECONDS, trim_seconds)
+            words = self._transcribe_audio(audio[int(trim_seconds * SAMPLE_RATE):])
+            if words:
+                words = [Word(w.word, w.start + trim_seconds, w.end + trim_seconds) for w in words]
+            else:
+                logger.warning("Transcription of trimmed audio produced no words; "
+                               "falling back to the original audio.")
+                words = self._transcribe_audio(audio)
+        else:
+            # Reuse the words from the initial scan and transcribe only the rest.
+            words.extend(self._transcribe_audio(
+                audio[scanned_samples:], offset=scanned_samples / SAMPLE_RATE
+            ))
+
+        text = " ".join(word.word for word in words)
+        return TranscriptionResult(text=text, words=words, duration=duration_seconds(audio))
+
+    def _scan_for_leading_speech(self, audio: np.ndarray) -> tuple[float, list[Word], int]:
+        """Locate leading non-speech with the same model; avoid duplicate work.
+
+        Scans short windows from the start until the model emits its first word.
+        If that word starts later than ``settings.leading_trim_seconds`` (e.g.
+        after a music-only intro), returns a trim point just before it along
+        with no words, so the caller re-transcribes the trimmed audio.
+        Otherwise returns the words of the scanned prefix and its length so
+        the caller can continue from there.
+        """
+        if self.settings.leading_trim_seconds <= 0:
+            return 0.0, [], 0
+        window_samples = int(min(self.settings.chunk_seconds, DETECT_WINDOW_SECONDS) * SAMPLE_RATE)
+        for start in range(0, audio.size, window_samples):
+            chunk_words = self._transcribe_chunk(audio[start:start + window_samples], start / SAMPLE_RATE)
+            if chunk_words:
+                first_start = min(w.start for w in chunk_words)
+                if first_start > self.settings.leading_trim_seconds:
+                    return max(0.0, first_start - LEADING_PAD_SECONDS), [], 0
+                return 0.0, chunk_words, min(start + window_samples, audio.size)
+        return 0.0, [], 0
+
+    def _transcribe_audio(self, audio: np.ndarray, offset: float = 0.0) -> list[Word]:
+        """Transcribe audio in chunks, returning timestamps offset by ``offset``."""
+        if audio.size == 0:
+            return []
         chunks = chunk_audio(audio, self.settings.chunk_seconds)
         if len(chunks) > 1:
             logger.info("Audio is %0.1f s long - transcribing in %d chunks of <= %0.0f s.",
@@ -157,11 +216,8 @@ class Transcriber:
 
         words: list[Word] = []
         for index, chunk in enumerate(chunks):
-            offset = index * self.settings.chunk_seconds
-            words.extend(self._transcribe_chunk(chunk, offset))
-
-        text = " ".join(word.word for word in words)
-        return TranscriptionResult(text=text, words=words, duration=duration_seconds(audio))
+            words.extend(self._transcribe_chunk(chunk, offset + index * self.settings.chunk_seconds))
+        return words
 
     def _transcribe_chunk(self, audio: np.ndarray, offset: float) -> list[Word]:
         import torch

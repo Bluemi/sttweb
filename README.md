@@ -9,7 +9,8 @@ A small web app for speech-to-text transcription, powered by NVIDIA's
 - Record microphone audio in the browser **or** upload an audio file
   (mp3, m4a, wav, ogg, webm/opus, … — anything ffmpeg can decode)
 - Automatic language detection (25 European languages), punctuation and
-  capitalization included
+  capitalization included; leading music/silence is detected and trimmed
+  before transcribing so intros do not confuse language detection
 - German/English user interface (German by default; toggle button in the top
   right) — only the UI is translated, the transcription always auto-detects
 - **Word-level timestamps**: click any word in the transcript to jump to that
@@ -230,6 +231,7 @@ protected (for monitoring/health checks).
 | `STTWEB_PASSWORD`     | *(empty)*                    | Password for Basic auth; **empty disables auth**   |
 | `STTWEB_USERNAME`     | `sttweb`                     | Username for Basic auth                            |
 | `STTWEB_CHUNK_SECONDS`| `300`                        | Long audio is split into chunks of this length     |
+| `STTWEB_LEADING_TRIM_SECONDS` | `2`                   | If the first detected word starts later than this, trim the leading non-speech and transcribe again (`0` = disable) |
 | `STTWEB_MAX_SECONDS`  | `3600`                       | Reject audio longer than this (`0` = unlimited)    |
 | `STTWEB_MAX_UPLOAD_MB`| `200`                        | Reject uploads larger than this                    |
 | `STTWEB_LOG_LEVEL`    | `info`                       | `debug`, `info`, `warning`, …                      |
@@ -311,6 +313,11 @@ sttweb/
   `torch==2.13.0+cu129`, which works with driver ≥ 525), or update the host
   NVIDIA driver to ≥ 580. Check `/api/health` afterwards — `"device"` should
   read `cuda`.
+- **Wrong language or garbled transcript on audio with a music/silence intro**
+  — the app first locates the first spoken word with the same model and, if it
+  starts after `STTWEB_LEADING_TRIM_SECONDS` (default `2`), trims the leading
+  part and transcribes again (timestamps still refer to the original audio).
+  Raise this value for longer intros, or set it to `0` to disable trimming.
 - **Browser login dialog repeats after wrong password** — clear stored
   credentials for the site (browser-specific).
 - **413 from Apache on large uploads** — raise `LimitRequestBody` for the

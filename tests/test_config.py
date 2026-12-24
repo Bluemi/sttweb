@@ -16,6 +16,7 @@ def test_defaults():
     assert s.password == ""
     assert not s.auth_enabled
     assert s.chunk_seconds == 300.0
+    assert s.leading_trim_seconds == 2.0
     assert s.max_seconds == 3600.0
     assert s.max_upload_mb == 200
 
@@ -28,6 +29,7 @@ def test_env_overrides():
         "STTWEB_PASSWORD": "s3cret",
         "STTWEB_USERNAME": "bob",
         "STTWEB_CHUNK_SECONDS": "60",
+        "STTWEB_LEADING_TRIM_SECONDS": "3.5",
         "STTWEB_MAX_SECONDS": "0",
         "STTWEB_MAX_UPLOAD_MB": "50",
         "STTWEB_DEVICE": "CPU",
@@ -41,6 +43,7 @@ def test_env_overrides():
     assert s.username == "bob"
     assert s.password == "s3cret"
     assert s.chunk_seconds == 60.0
+    assert s.leading_trim_seconds == 3.5
     assert s.max_seconds == 0.0
     assert s.max_upload_mb == 50
     assert s.device == "cpu"
@@ -54,6 +57,7 @@ def test_env_overrides():
     {"STTWEB_DEVICE": "tpu"},
     {"STTWEB_DTYPE": "int8"},
     {"STTWEB_CHUNK_SECONDS": "0"},
+    {"STTWEB_LEADING_TRIM_SECONDS": "-1"},
     {"STTWEB_MAX_SECONDS": "-5"},
     {"STTWEB_MAX_UPLOAD_MB": "0"},
 ])

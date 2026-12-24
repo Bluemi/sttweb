@@ -23,6 +23,7 @@ class Settings:
     username: str = "sttweb"      # basic-auth username (used when password is set)
     password: str = ""            # empty -> authentication disabled
     chunk_seconds: float = 300.0  # long audio is transcribed in chunks of this length
+    leading_trim_seconds: float = 2.0  # trim leading non-speech if the first word starts later (0 = off)
     max_seconds: float = 3600.0   # reject audio longer than this (0 = unlimited)
     max_upload_mb: int = 200      # reject uploads larger than this
     log_level: str = "info"
@@ -81,6 +82,7 @@ class Settings:
             # intentionally not stripped: a password may contain spaces
             password=env.get("STTWEB_PASSWORD", ""),
             chunk_seconds=as_float("CHUNK_SECONDS", 300.0, minimum=1.0),
+            leading_trim_seconds=as_float("LEADING_TRIM_SECONDS", 2.0, minimum=0.0),
             max_seconds=as_float("MAX_SECONDS", 3600.0, minimum=0.0),
             max_upload_mb=as_int("MAX_UPLOAD_MB", 200, minimum=1),
             log_level=value("LOG_LEVEL", "info").lower(),

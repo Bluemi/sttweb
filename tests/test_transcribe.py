@@ -5,7 +5,7 @@ import pytest
 
 from sttweb.audio import SAMPLE_RATE
 from sttweb.config import Settings
-from sttweb.transcribe import Transcriber, Word, tokens_to_words
+from sttweb.transcribe import LEADING_PAD_SECONDS, Transcriber, Word, tokens_to_words
 
 
 def test_tokens_to_words_basic():
@@ -80,3 +80,157 @@ def test_transcribe_rejects_empty_audio(monkeypatch):
     monkeypatch.setattr(transcriber, "load", lambda: None)
     with pytest.raises(ValueError):
         transcriber.transcribe(np.zeros(0, dtype=np.float32))
+
+
+MUSIC = 1.0
+SPEECH = 2.0
+
+
+def make_audio(music_seconds: float, total_seconds: float) -> np.ndarray:
+    """Audio with a music-only intro followed by speech (tagged by sample value)."""
+    music = np.full(int(music_seconds * SAMPLE_RATE), MUSIC, dtype=np.float32)
+    speech = np.full(int(total_seconds * SAMPLE_RATE) - music.size, SPEECH, dtype=np.float32)
+    return np.concatenate([music, speech])
+
+
+def fake_chunk_from_speech_onset(audio: np.ndarray, offset: float) -> list[Word]:
+    """Stand-in for the model: emits a word 0.05 s after the first speech sample."""
+    speech = np.flatnonzero(audio == SPEECH)
+    if not speech.size:
+        return []
+    onset = offset + speech[0] / SAMPLE_RATE
+    return [Word("hallo", onset + 0.05, onset + 0.45)]
+
+
+def test_transcribe_trims_leading_music_and_shifts_timestamps(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=2.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append((audio.size, offset, audio[0] if audio.size else None))
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=5.0, total_seconds=8.0)
+    result = transcriber.transcribe(audio)
+
+    trim = 5.05 - LEADING_PAD_SECONDS
+    assert len(calls) == 2
+    assert calls[0] == (audio.size, 0.0, MUSIC)
+    assert calls[1][1] == 0.0
+    assert calls[1][2] == MUSIC  # 0.25 s of music kept before the word onset
+    assert calls[1][0] == audio.size - int(trim * SAMPLE_RATE)
+    assert len(result.words) == 1
+    assert result.words[0].word == "hallo"
+    assert result.words[0].start == pytest.approx(5.05)
+    assert result.words[0].end == pytest.approx(5.45)
+    assert result.text == "hallo"
+    assert result.duration == pytest.approx(8.0)
+
+
+def test_transcribe_keeps_speech_at_the_very_start(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=2.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append(audio.size)
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=0.0, total_seconds=8.0)
+    result = transcriber.transcribe(audio)
+
+    assert calls == [audio.size]  # nothing trimmed, no second pass
+    assert result.words[0].start == pytest.approx(0.05)
+    assert result.duration == pytest.approx(8.0)
+
+
+def test_transcribe_no_trim_when_speech_starts_early(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=2.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append(audio.size)
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=0.5, total_seconds=8.0)
+    result = transcriber.transcribe(audio)
+
+    # One pass, no duplicate transcription of the scanned prefix.
+    assert calls == [audio.size]
+    assert result.words[0].start == pytest.approx(0.55)
+    assert result.duration == pytest.approx(8.0)
+
+
+def test_transcribe_trim_scans_multiple_windows(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=2.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append((audio.size, offset))
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=23.0, total_seconds=35.0)
+    result = transcriber.transcribe(audio)
+
+    # 20 s scan window: first window is all music, second window finds speech.
+    assert calls[0] == (int(20 * SAMPLE_RATE), 0.0)
+    assert calls[1] == (int(15 * SAMPLE_RATE), 20.0)
+    assert calls[2][1] == 0.0  # trimmed retry
+    assert result.words[0].start == pytest.approx(23.05)
+    assert result.duration == pytest.approx(35.0)
+
+
+def test_transcribe_falls_back_when_trimmed_retry_is_empty(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=2.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append(audio.size)
+        if len(calls) == 2:
+            return []
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=5.0, total_seconds=8.0)
+    result = transcriber.transcribe(audio)
+
+    assert len(calls) == 3
+    assert calls[2] == audio.size  # full audio transcribed as fallback
+    assert result.words[0].start == pytest.approx(5.05)
+
+
+def test_transcribe_leading_trim_can_be_disabled(monkeypatch):
+    transcriber = Transcriber(Settings(leading_trim_seconds=0.0))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_transcribe_chunk(audio, offset):
+        calls.append(audio.size)
+        return fake_chunk_from_speech_onset(audio, offset)
+
+    monkeypatch.setattr(transcriber, "_transcribe_chunk", fake_transcribe_chunk)
+
+    audio = make_audio(music_seconds=5.0, total_seconds=8.0)
+    result = transcriber.transcribe(audio)
+
+    assert calls == [audio.size]
+    assert result.words[0].start == pytest.approx(5.05)
