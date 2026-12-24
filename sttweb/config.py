@@ -11,7 +11,7 @@ VALID_DTYPES = {"auto", "fp16", "bf16", "fp32"}
 VALID_BACKENDS = {"parakeet", "whisper"}
 VALID_LANGUAGES = {"de", "en"}  # languages selectable in the web UI
 DEFAULT_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
-DEFAULT_WHISPER_MODEL = "openai/whisper-large-v3"
+DEFAULT_WHISPER_MODEL = "openai/whisper-small"
 
 
 @dataclass(frozen=True)

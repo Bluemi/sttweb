@@ -2,7 +2,7 @@
 
 A small web app for speech-to-text transcription, powered by NVIDIA's
 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) model
-by default, or optionally by [OpenAI Whisper](https://huggingface.co/openai/whisper-large-v3)
+by default, or optionally by [OpenAI Whisper](https://huggingface.co/openai/whisper-small)
 (`STTWEB_BACKEND=whisper`), using Hugging Face Transformers.
 
 **Features**
@@ -231,7 +231,7 @@ protected (for monitoring/health checks).
 | `STTWEB_HOST`         | `127.0.0.1`                  | Bind address (Dockerfile sets `0.0.0.0`)           |
 | `STTWEB_PORT`         | `8000`                       | Bind port                                          |
 | `STTWEB_BACKEND`      | `parakeet`                   | `parakeet` (auto-detect language) or `whisper` (enforce UI language de/en) |
-| `STTWEB_MODEL`        | `nvidia/parakeet-tdt-0.6b-v3` / `openai/whisper-large-v3` | Hugging Face model id (default depends on `STTWEB_BACKEND`) |
+| `STTWEB_MODEL`        | `nvidia/parakeet-tdt-0.6b-v3` / `openai/whisper-small` | Hugging Face model id (default depends on `STTWEB_BACKEND`) |
 | `STTWEB_DEVICE`       | `auto`                       | `auto`, `cpu` or `cuda`                            |
 | `STTWEB_DTYPE`        | `auto`                       | `auto` (fp16/bf16 on GPU, fp32 on CPU), `fp16`, `bf16`, `fp32` |
 | `STTWEB_PASSWORD`     | *(empty)*                    | Password for Basic auth; **empty disables auth**   |
@@ -256,13 +256,15 @@ local Python) to use Whisper instead of Parakeet:
 
 ```bash
 STTWEB_BACKEND=whisper
-# optional: choose a different Whisper checkpoint (default: openai/whisper-large-v3)
-STTWEB_MODEL=openai/whisper-small
+# optional: choose a different Whisper checkpoint (default: openai/whisper-small)
+STTWEB_MODEL=openai/whisper-large-v3
 ```
 
-- The default checkpoint is `openai/whisper-large-v3` (~3 GB; fits comfortably
-  on a 16 GB GPU in fp16). Smaller variants such as `openai/whisper-medium` or
-  `openai/whisper-small` are faster on CPU; set `STTWEB_MODEL` to override.
+- The default checkpoint is `openai/whisper-small` (~500 MB in fp16, ~6x faster
+  than `large-v3` with good German/English accuracy and forced-language support).
+  For maximum accuracy, set `STTWEB_MODEL=openai/whisper-medium` (~2.5 GB) or
+  `STTWEB_MODEL=openai/whisper-large-v3` (~3 GB) — both fit comfortably on a
+  16 GB GPU in fp16, but are considerably slower on long recordings.
 - **The language selected in the web UI (`de`/`en`) is enforced** for every
   transcription: the frontend sends `?language=de` or `?language=en` with each
   request, and Whisper is called with that language forced (no auto-detection).

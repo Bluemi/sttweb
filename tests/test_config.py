@@ -79,7 +79,7 @@ def test_whisper_backend_defaults_to_whisper_model():
     s = Settings.from_env({"STTWEB_BACKEND": "whisper"})
     assert s.backend == "whisper"
     assert s.is_whisper
-    assert s.model_id == DEFAULT_WHISPER_MODEL
+    assert s.model_id == DEFAULT_WHISPER_MODEL == "openai/whisper-small"
 
 
 def test_whisper_backend_allows_model_override():
