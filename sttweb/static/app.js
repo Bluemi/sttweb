@@ -17,12 +17,14 @@ const sourceInfo = $("source-info");
 const recordTimer = $("record-timer");
 const editHint = $("edit-hint");
 const serverStatus = $("server-status");
+const modelName = $("model-name");
+const enforcedLang = $("enforced-lang");
 const langBtn = $("lang-btn");
 
 /* --------------------------------------------------------------------- i18n */
 
-// Only the UI language is switched; the transcription itself always
-// auto-detects the spoken language on the server.
+// With Parakeet the server auto-detects the spoken language; with Whisper the
+// selected UI language (de/en) is sent with every request and enforced.
 const LANG_KEY = "sttweb-lang";
 
 function readSavedLang() {
@@ -61,6 +63,7 @@ const I18N = {
     copied: "Transkription in die Zwischenablage kopiert.",
     copy_denied: "Kopieren nicht möglich — der Browser hat den Zugriff auf die Zwischenablage abgelehnt.",
     switch_lang: "Sprache wechseln",
+    whisper_language: "Whisper erzwingt Sprache: {lang}",
   },
   en: {
     page_title: "Speech to Text · sttweb",
@@ -91,6 +94,7 @@ const I18N = {
     copied: "Transcript copied to the clipboard.",
     copy_denied: "Could not copy — clipboard access was denied by the browser.",
     switch_lang: "Switch language",
+    whisper_language: "Whisper enforces language: {lang}",
   },
 };
 
@@ -154,9 +158,19 @@ async function checkServer() {
   try {
     const resp = await fetch(ROOT + "api/health");
     const info = await resp.json();
+    modelName.textContent = info.model_id || modelName.textContent;
     serverStatus.textContent = info.model_loaded
       ? formatMsg("model_ready", { device: info.device })
       : t("model_loading");
+    if (info.backend === "whisper") {
+      enforcedLang.textContent = " · " + formatMsg("whisper_language", {
+        lang: lang === "de" ? "Deutsch" : "English",
+      });
+      enforcedLang.classList.remove("hidden");
+    } else {
+      enforcedLang.textContent = "";
+      enforcedLang.classList.add("hidden");
+    }
   } catch {
     serverStatus.textContent = t("server_unreachable");
   }
@@ -297,7 +311,7 @@ async function transcribeCurrent() {
   const started = Date.now();
   const myId = ++transcribeId;
   try {
-    const resp = await fetch(ROOT + "api/transcribe", {
+    const resp = await fetch(ROOT + "api/transcribe?language=" + encodeURIComponent(lang), {
       method: "POST",
       headers: { "Content-Type": audioBlob.type || "application/octet-stream" },
       body: audioBlob,

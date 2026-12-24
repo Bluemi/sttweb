@@ -26,8 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .audio import AudioError, decode_audio, duration_seconds
-from .config import Settings
-from .transcribe import Transcriber
+from .config import Settings, VALID_LANGUAGES
+from .transcribe import make_transcriber
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
     """Build the app. ``transcriber`` may be injected (e.g. a fake for tests)."""
     settings = settings or Settings.from_env()
     if transcriber is None:
-        transcriber = Transcriber(settings)
+        transcriber = make_transcriber(settings)
 
     # Serializes GPU work: one transcription at a time.
     gpu_lock = asyncio.Lock()
@@ -82,7 +82,7 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
 
     app = FastAPI(
         title="sttweb",
-        description="Speech-to-text transcription with NVIDIA Parakeet TDT 0.6B v3",
+        description="Speech-to-text transcription with Parakeet TDT or Whisper",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -107,10 +107,27 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
             "model_loaded": bool(getattr(transcriber, "model_loaded", False)),
             "device": getattr(transcriber, "device", None) or "unknown",
             "model_id": settings.model_id,
+            "backend": settings.backend,
         }
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request) -> JSONResponse:
+        language = request.query_params.get("language")
+        if language is not None:
+            language = language.strip().lower()
+            if language not in VALID_LANGUAGES:
+                return JSONResponse(
+                    {"detail": f"unsupported language {language!r}; "
+                               f"must be one of {sorted(VALID_LANGUAGES)}"},
+                    status_code=400,
+                )
+        elif settings.is_whisper:
+            return JSONResponse(
+                {"detail": "Whisper requires ?language=de or ?language=en "
+                           "(the language selected in the web UI)"},
+                status_code=400,
+            )
+
         # Read the raw body with a size cap (the frontend sends the audio
         # file/recording as the raw request body).
         max_bytes = settings.max_upload_mb * 1024 * 1024
@@ -141,7 +158,10 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
         logger.info("Transcribing %0.1f s of audio ...", seconds)
         async with gpu_lock:
             try:
-                result = await run_in_threadpool(transcriber.transcribe, audio)
+                if settings.is_whisper:
+                    result = await run_in_threadpool(transcriber.transcribe, audio, language=language)
+                else:
+                    result = await run_in_threadpool(transcriber.transcribe, audio)
             except Exception:
                 logger.exception("Transcription failed")
                 return JSONResponse(

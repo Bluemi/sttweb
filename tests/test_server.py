@@ -153,3 +153,53 @@ def test_auth_protects_app_but_not_health(client_factory):
 def test_auth_disabled_by_default(client_factory):
     client = client_factory()
     assert client.get("/").status_code == 200
+
+
+class FakeWhisperTranscriber(FakeTranscriber):
+    """Stand-in for Whisper that records the enforced language."""
+
+    def __init__(self):
+        super().__init__()
+        self.languages = []
+
+    def transcribe(self, audio, language=None):
+        self.languages.append(language)
+        return super().transcribe(audio)
+
+
+def test_health_reports_backend(client_factory):
+    client = client_factory(Settings(backend="whisper"))
+    assert client.get("/api/health").json()["backend"] == "whisper"
+
+
+def test_whisper_requires_language(client_factory):
+    transcriber = FakeWhisperTranscriber()
+    client = client_factory(Settings(backend="whisper"), transcriber)
+    resp = client.post("/api/transcribe", content=b"fake-audio-bytes")
+    assert resp.status_code == 400
+    assert "language" in resp.json()["detail"]
+    assert transcriber.languages == []
+
+
+@pytest.mark.parametrize("backend", ["parakeet", "whisper"])
+def test_transcribe_rejects_unsupported_language(client_factory, backend):
+    client = client_factory(Settings(backend=backend))
+    resp = client.post("/api/transcribe?language=fr", content=b"fake-audio-bytes")
+    assert resp.status_code == 400
+    assert "language" in resp.json()["detail"]
+
+
+def test_whisper_enforces_selected_language(client_factory):
+    transcriber = FakeWhisperTranscriber()
+    client = client_factory(Settings(backend="whisper"), transcriber)
+    assert client.post("/api/transcribe?language=de", content=b"fake-audio-bytes").status_code == 200
+    assert client.post("/api/transcribe?language=EN", content=b"fake-audio-bytes").status_code == 200
+    assert transcriber.languages == ["de", "en"]
+
+
+def test_parakeet_ignores_language_parameter(client_factory):
+    transcriber = FakeTranscriber()
+    client = client_factory(Settings(backend="parakeet"), transcriber)
+    resp = client.post("/api/transcribe?language=de", content=b"fake-audio-bytes")
+    assert resp.status_code == 200
+    assert transcriber.calls == [SAMPLE_COUNT]

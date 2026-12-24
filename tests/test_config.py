@@ -2,13 +2,15 @@
 
 import pytest
 
-from sttweb.config import DEFAULT_MODEL, Settings
+from sttweb.config import DEFAULT_MODEL, DEFAULT_WHISPER_MODEL, Settings
 
 
 def test_defaults():
     s = Settings.from_env({})
     assert s.host == "127.0.0.1"
     assert s.port == 8000
+    assert s.backend == "parakeet"
+    assert not s.is_whisper
     assert s.model_id == DEFAULT_MODEL
     assert s.device == "auto"
     assert s.dtype == "auto"
@@ -25,6 +27,7 @@ def test_env_overrides():
     s = Settings.from_env({
         "STTWEB_HOST": "0.0.0.0",
         "STTWEB_PORT": "9000",
+        "STTWEB_BACKEND": "PARAKEET",
         "STTWEB_MODEL": "nvidia/parakeet-tdt-0.6b-v2",
         "STTWEB_PASSWORD": "s3cret",
         "STTWEB_USERNAME": "bob",
@@ -54,6 +57,7 @@ def test_env_overrides():
 @pytest.mark.parametrize("env", [
     {"STTWEB_PORT": "abc"},
     {"STTWEB_PORT": "0"},
+    {"STTWEB_BACKEND": "faster-whisper"},
     {"STTWEB_DEVICE": "tpu"},
     {"STTWEB_DTYPE": "int8"},
     {"STTWEB_CHUNK_SECONDS": "0"},
@@ -69,3 +73,16 @@ def test_invalid_values_raise(env):
 def test_empty_password_disables_auth():
     s = Settings.from_env({"STTWEB_PASSWORD": ""})
     assert not s.auth_enabled
+
+
+def test_whisper_backend_defaults_to_whisper_model():
+    s = Settings.from_env({"STTWEB_BACKEND": "whisper"})
+    assert s.backend == "whisper"
+    assert s.is_whisper
+    assert s.model_id == DEFAULT_WHISPER_MODEL
+
+
+def test_whisper_backend_allows_model_override():
+    s = Settings.from_env({"STTWEB_BACKEND": "whisper", "STTWEB_MODEL": "openai/whisper-small"})
+    assert s.is_whisper
+    assert s.model_id == "openai/whisper-small"

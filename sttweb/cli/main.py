@@ -10,7 +10,7 @@ import logging
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="sttweb",
-        description="Speech-to-text web app powered by NVIDIA Parakeet TDT 0.6B v3",
+        description="Speech-to-text web app powered by Parakeet TDT or Whisper",
     )
     parser.add_argument("--host", help="bind address (default: $STTWEB_HOST or 127.0.0.1)")
     parser.add_argument("--port", type=int, help="bind port (default: $STTWEB_PORT or 8000)")

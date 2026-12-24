@@ -1,8 +1,9 @@
-"""Speech-to-text transcription with NVIDIA Parakeet TDT 0.6B v3 (Hugging Face Transformers).
+"""Speech-to-text transcription with Parakeet TDT or Whisper (Hugging Face Transformers).
 
-The model is loaded lazily on first use and kept in memory. Long audio is split
-into chunks (see :func:`sttweb.audio.chunk_audio`) so that a single forward pass
-stays within the memory budget of a 16 GB GPU.
+The model is loaded lazily on first use and kept in memory. Parakeet splits long
+audio into chunks (see :func:`sttweb.audio.chunk_audio`) so that a single forward
+pass stays within the memory budget of a 16 GB GPU; Whisper uses its own
+long-form generation. Both backends return word-level timestamps.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .audio import SAMPLE_RATE, chunk_audio, duration_seconds
-from .config import Settings
+from .config import Settings, VALID_LANGUAGES
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,32 @@ def tokens_to_words(token_timestamps: list[dict]) -> list[Word]:
     return words
 
 
+def resolve_device_dtype(settings: Settings) -> tuple[str, object]:
+    """Resolve the torch device and dtype from settings."""
+    import torch
+
+    if settings.device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    else:
+        device = settings.device
+
+    if device == "cpu":
+        if settings.dtype not in ("auto", "fp32"):
+            logger.warning("CPU inference requested with dtype=%s; using float32 instead.",
+                           settings.dtype)
+        return device, torch.float32
+
+    dtype_name = settings.dtype
+    if dtype_name == "auto":
+        # bf16 requires Ampere or newer; T4 (Turing) falls back to fp16.
+        return device, torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    if dtype_name == "fp16":
+        return device, torch.float16
+    if dtype_name == "bf16":
+        return device, torch.bfloat16
+    return device, torch.float32
+
+
 class Transcriber:
     """Loads the Parakeet model and transcribes 16 kHz mono float32 audio."""
 
@@ -103,28 +130,7 @@ class Transcriber:
     # ----------------------------------------------------------------- model
 
     def _resolve_device_dtype(self) -> tuple[str, object]:
-        import torch
-
-        if self.settings.device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        else:
-            device = self.settings.device
-
-        if device == "cpu":
-            if self.settings.dtype not in ("auto", "fp32"):
-                logger.warning("CPU inference requested with dtype=%s; using float32 instead.",
-                               self.settings.dtype)
-            return device, torch.float32
-
-        dtype_name = self.settings.dtype
-        if dtype_name == "auto":
-            # bf16 requires Ampere or newer; T4 (Turing) falls back to fp16.
-            return device, torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-        if dtype_name == "fp16":
-            return device, torch.float16
-        if dtype_name == "bf16":
-            return device, torch.bfloat16
-        return device, torch.float32
+        return resolve_device_dtype(self.settings)
 
     def load(self) -> None:
         """Load model + processor (idempotent, thread-safe)."""
@@ -247,3 +253,94 @@ class Transcriber:
         if offset:
             words = [Word(w.word, w.start + offset, w.end + offset) for w in words]
         return words
+
+
+class WhisperTranscriber:
+    """Loads a Hugging Face Whisper model and forces the UI-selected language.
+
+    Unlike Parakeet (which auto-detects among 25 languages), Whisper is always
+    called with ``language`` set to the frontend's ``de``/``en`` selection, so
+    the spoken language cannot be misdetected. Word-level timestamps come from
+    Whisper's alignment heads via the ASR pipeline with ``return_timestamps="word"``;
+    long audio uses Whisper's built-in long-form generation.
+    """
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._pipe = None
+        self._device: str | None = None
+        self._dtype = None
+        self._load_lock = threading.Lock()
+
+    @property
+    def model_loaded(self) -> bool:
+        return self._pipe is not None
+
+    @property
+    def device(self) -> str | None:
+        return self._device
+
+    @property
+    def dtype(self):
+        return self._dtype
+
+    def load(self) -> None:
+        """Load model + processor and build the ASR pipeline (idempotent, thread-safe)."""
+        if self._pipe is not None:
+            return
+        with self._load_lock:
+            if self._pipe is not None:
+                return
+            from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
+
+            device, dtype = resolve_device_dtype(self.settings)
+            logger.info("Loading Whisper model %s on %s (%s) ...",
+                        self.settings.model_id, device, dtype)
+            processor = AutoProcessor.from_pretrained(self.settings.model_id)
+            model = AutoModelForSpeechSeq2Seq.from_pretrained(self.settings.model_id)
+            model = model.to(device=device, dtype=dtype).eval()
+            self._pipe = pipeline(
+                "automatic-speech-recognition",
+                model=model,
+                tokenizer=processor.tokenizer,
+                feature_extractor=processor.feature_extractor,
+                device=device,
+                dtype=dtype,
+            )
+            self._device = device
+            self._dtype = dtype
+            logger.info("Whisper model loaded and ready.")
+
+    def transcribe(self, audio: np.ndarray, language: str | None = None) -> TranscriptionResult:
+        """Transcribe 16 kHz mono float32 audio, forcing ``language`` ("de" or "en")."""
+        if audio.size == 0:
+            raise ValueError("audio is empty")
+        if language not in VALID_LANGUAGES:
+            raise ValueError(
+                f"language must be one of {sorted(VALID_LANGUAGES)}, got {language!r}"
+            )
+        self.load()
+
+        result = self._pipe(
+            audio,
+            return_timestamps="word",
+            language=language,
+            task="transcribe",
+        )
+        words = [
+            Word(str(chunk["text"]).strip(), float(chunk["timestamp"][0]), float(chunk["timestamp"][1]))
+            for chunk in result.get("chunks", [])
+            if str(chunk["text"]).strip()
+        ]
+        return TranscriptionResult(
+            text=" ".join(word.word for word in words),
+            words=words,
+            duration=duration_seconds(audio),
+        )
+
+
+def make_transcriber(settings: Settings) -> Transcriber | WhisperTranscriber:
+    """Create the transcriber matching ``settings.backend``."""
+    if settings.is_whisper:
+        return WhisperTranscriber(settings)
+    return Transcriber(settings)

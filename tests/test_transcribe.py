@@ -5,7 +5,14 @@ import pytest
 
 from sttweb.audio import SAMPLE_RATE
 from sttweb.config import Settings
-from sttweb.transcribe import LEADING_PAD_SECONDS, Transcriber, Word, tokens_to_words
+from sttweb.transcribe import (
+    LEADING_PAD_SECONDS,
+    Transcriber,
+    WhisperTranscriber,
+    Word,
+    make_transcriber,
+    tokens_to_words,
+)
 
 
 def test_tokens_to_words_basic():
@@ -234,3 +241,45 @@ def test_transcribe_leading_trim_can_be_disabled(monkeypatch):
 
     assert calls == [audio.size]
     assert result.words[0].start == pytest.approx(5.05)
+
+
+def test_make_transcriber_selects_backend():
+    assert isinstance(make_transcriber(Settings()), Transcriber)
+    assert isinstance(make_transcriber(Settings(backend="whisper")), WhisperTranscriber)
+
+
+def test_whisper_transcriber_forces_language_and_builds_word_timestamps(monkeypatch):
+    transcriber = WhisperTranscriber(Settings(backend="whisper", model_id="openai/whisper-small"))
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+
+    calls = []
+
+    def fake_pipe(audio, **kwargs):
+        calls.append((audio.size, kwargs))
+        return {
+            "text": "Hallo Welt!",
+            "chunks": [
+                {"text": " Hallo", "timestamp": (0.1, 0.5)},
+                {"text": " Welt!", "timestamp": (0.6, 1.1)},
+                {"text": "  ", "timestamp": (1.1, 1.1)},
+            ],
+        }
+
+    transcriber._pipe = fake_pipe
+    audio = np.zeros(SAMPLE_RATE, dtype=np.float32)
+    result = transcriber.transcribe(audio, language="de")
+
+    assert calls == [(SAMPLE_RATE, {
+        "return_timestamps": "word", "language": "de", "task": "transcribe",
+    })]
+    assert result.words == [Word("Hallo", 0.1, 0.5), Word("Welt!", 0.6, 1.1)]
+    assert result.text == "Hallo Welt!"
+    assert result.duration == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("language", [None, "", "fr", "DE"])
+def test_whisper_transcriber_rejects_invalid_language(language):
+    transcriber = WhisperTranscriber(Settings(backend="whisper"))
+    with pytest.raises(ValueError, match="language"):
+        transcriber.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language=language)
+

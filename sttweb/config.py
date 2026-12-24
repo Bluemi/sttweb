@@ -8,7 +8,10 @@ from typing import Mapping
 
 VALID_DEVICES = {"auto", "cpu", "cuda"}
 VALID_DTYPES = {"auto", "fp16", "bf16", "fp32"}
+VALID_BACKENDS = {"parakeet", "whisper"}
+VALID_LANGUAGES = {"de", "en"}  # languages selectable in the web UI
 DEFAULT_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+DEFAULT_WHISPER_MODEL = "openai/whisper-large-v3"
 
 
 @dataclass(frozen=True)
@@ -17,6 +20,7 @@ class Settings:
 
     host: str = "127.0.0.1"
     port: int = 8000
+    backend: str = "parakeet"     # parakeet | whisper
     model_id: str = DEFAULT_MODEL
     device: str = "auto"          # auto | cpu | cuda
     dtype: str = "auto"           # auto | fp16 | bf16 | fp32
@@ -31,6 +35,10 @@ class Settings:
     @property
     def auth_enabled(self) -> bool:
         return bool(self.password)
+
+    @property
+    def is_whisper(self) -> bool:
+        return self.backend == "whisper"
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -72,10 +80,12 @@ class Settings:
                 raise ValueError(f"STTWEB_{name} must be one of {sorted(choices)}, got {raw!r}")
             return raw
 
+        backend = as_choice("BACKEND", "parakeet", VALID_BACKENDS)
         return cls(
             host=value("HOST", "127.0.0.1"),
             port=as_int("PORT", 8000, minimum=1, maximum=65535),
-            model_id=value("MODEL", DEFAULT_MODEL),
+            backend=backend,
+            model_id=value("MODEL", DEFAULT_WHISPER_MODEL if backend == "whisper" else DEFAULT_MODEL),
             device=as_choice("DEVICE", "auto", VALID_DEVICES),
             dtype=as_choice("DTYPE", "auto", VALID_DTYPES),
             username=value("USERNAME", "sttweb"),

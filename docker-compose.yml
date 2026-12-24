@@ -13,6 +13,11 @@ services:
       # Set these in a .env file next to docker-compose.yml (see .env.example).
       STTWEB_PASSWORD: ${STTWEB_PASSWORD:-}
       STTWEB_USERNAME: ${STTWEB_USERNAME:-sttweb}
+      # Model selection: set STTWEB_BACKEND=whisper in .env to use Whisper
+      # (the UI language de/en is then enforced); STTWEB_MODEL overrides the
+      # default checkpoint for either backend.
+      STTWEB_BACKEND: ${STTWEB_BACKEND:-parakeet}
+      STTWEB_MODEL: ${STTWEB_MODEL:-}
       # Optional tuning:
       # STTWEB_CHUNK_SECONDS: "300"     # length of audio chunks for long recordings
       # STTWEB_MAX_SECONDS: "3600"      # reject audio longer than this (0 = unlimited)

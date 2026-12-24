@@ -2,17 +2,19 @@
 
 A small web app for speech-to-text transcription, powered by NVIDIA's
 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) model
-(Hugging Face Transformers backend).
+by default, or optionally by [OpenAI Whisper](https://huggingface.co/openai/whisper-large-v3)
+(`STTWEB_BACKEND=whisper`), using Hugging Face Transformers.
 
 **Features**
 
 - Record microphone audio in the browser **or** upload an audio file
   (mp3, m4a, wav, ogg, webm/opus, … — anything ffmpeg can decode)
-- Automatic language detection (25 European languages), punctuation and
-  capitalization included; leading music/silence is detected and trimmed
+- Automatic language detection with Parakeet (25 European languages), punctuation
+  and capitalization included; leading music/silence is detected and trimmed
   before transcribing so intros do not confuse language detection
 - German/English user interface (German by default; toggle button in the top
-  right) — only the UI is translated, the transcription always auto-detects
+  right) — with Whisper, the selected UI language (de/en) is enforced for the
+  transcription; with Parakeet, only the UI is translated and speech auto-detects
 - **Word-level timestamps**: click any word in the transcript to jump to that
   point in the audio; the currently spoken word is highlighted during playback
 - Editable transcript + copy-to-clipboard
@@ -225,7 +227,8 @@ protected (for monitoring/health checks).
 |-----------------------|------------------------------|----------------------------------------------------|
 | `STTWEB_HOST`         | `127.0.0.1`                  | Bind address (Dockerfile sets `0.0.0.0`)           |
 | `STTWEB_PORT`         | `8000`                       | Bind port                                          |
-| `STTWEB_MODEL`        | `nvidia/parakeet-tdt-0.6b-v3`| Hugging Face model id                              |
+| `STTWEB_BACKEND`      | `parakeet`                   | `parakeet` (auto-detect language) or `whisper` (enforce UI language de/en) |
+| `STTWEB_MODEL`        | `nvidia/parakeet-tdt-0.6b-v3` / `openai/whisper-large-v3` | Hugging Face model id (default depends on `STTWEB_BACKEND`) |
 | `STTWEB_DEVICE`       | `auto`                       | `auto`, `cpu` or `cuda`                            |
 | `STTWEB_DTYPE`        | `auto`                       | `auto` (fp16/bf16 on GPU, fp32 on CPU), `fp16`, `bf16`, `fp32` |
 | `STTWEB_PASSWORD`     | *(empty)*                    | Password for Basic auth; **empty disables auth**   |
@@ -242,6 +245,31 @@ protected (for monitoring/health checks).
 listens on `STTWEB_PORT` inside the container.
 
 Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
+
+### Whisper backend
+
+Set `STTWEB_BACKEND=whisper` (in `.env` for Docker, or in the environment for
+local Python) to use Whisper instead of Parakeet:
+
+```bash
+STTWEB_BACKEND=whisper
+# optional: choose a different Whisper checkpoint (default: openai/whisper-large-v3)
+STTWEB_MODEL=openai/whisper-small
+```
+
+- The default checkpoint is `openai/whisper-large-v3` (~3 GB; fits comfortably
+  on a 16 GB GPU in fp16). Smaller variants such as `openai/whisper-medium` or
+  `openai/whisper-small` are faster on CPU; set `STTWEB_MODEL` to override.
+- **The language selected in the web UI (`de`/`en`) is enforced** for every
+  transcription: the frontend sends `?language=de` or `?language=en` with each
+  request, and Whisper is called with that language forced (no auto-detection).
+  Switching the UI language and clicking „Erneut transkribieren“ / “Transcribe
+  again” re-transcribes with the new language. `/api/health` reports
+  `"backend": "whisper"` and the UI shows which language is enforced.
+- Word-level timestamps are produced by Whisper's alignment heads, so clicking
+  words and word highlighting work the same way as with Parakeet. Long audio
+  uses Whisper's built-in long-form generation (`STTWEB_CHUNK_SECONDS` and
+  `STTWEB_LEADING_TRIM_SECONDS` only apply to Parakeet).
 
 ## GPU notes (T4, 16 GB VRAM)
 
@@ -267,8 +295,10 @@ Command line: `python -m sttweb [--host H] [--port P]` (overrides env vars).
 
 ## HTTP API
 
-- `GET /api/health` → `{"status": "ok", "model_loaded": bool, "device": str, "model_id": str}`
-- `POST /api/transcribe` — body: raw audio bytes (any ffmpeg-decodable format)
+- `GET /api/health` → `{"status": "ok", "model_loaded": bool, "device": str, "model_id": str, "backend": str}`
+- `POST /api/transcribe` — body: raw audio bytes (any ffmpeg-decodable format);
+  optional query parameter `?language=de|en` (required with `STTWEB_BACKEND=whisper`,
+  ignored by Parakeet)
   → `{"text": str, "words": [{"word": str, "start": float, "end": float}, ...], "duration": float}`
   (timestamps in seconds, relative to the start of the audio)
 - Requests are queued and executed one at a time (single GPU); while the model
@@ -290,7 +320,7 @@ Project layout:
 sttweb/
   config.py       # environment-based settings
   audio.py        # ffmpeg decoding (-> 16 kHz mono float32) + chunking
-  transcribe.py   # Parakeet model wrapper, token -> word timestamps
+  transcribe.py   # Parakeet/Whisper model wrappers, token -> word timestamps
   server.py       # FastAPI app: auth, API, static UI
   cli/main.py     # `python -m sttweb` entry point
   static/         # web UI (index.html, app.js, style.css)

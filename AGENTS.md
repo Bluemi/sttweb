@@ -43,6 +43,7 @@ troubleshooting — don't duplicate it here.
   `processor.decode(sequences, durations=output.durations, ...)`, then `tokens_to_words()`
   groups subword tokens into words. `max_new_tokens = int(duration*12)+256` is deliberate
   (the default 930-token cap truncates long chunks). Don't "simplify" to older API shapes.
+- **`STTWEB_BACKEND=whisper`** switches to `WhisperTranscriber` (HF `AutoModelForSpeechSeq2Seq` + ASR pipeline with `return_timestamps="word"` for word-level timestamps and Whisper's own long-form generation). The frontend sends `?language=de|en` on every `/api/transcribe` call; Whisper requires it and forces that language (no auto-detection), while Parakeet ignores it.
 - **Frontend must stay relative-URL-only** (`ROOT = location.pathname.replace(/[^/]*$/, "")`
   in app.js; `href="style.css"` in index.html): the app is deployed behind Apache under the
   sub-path `/sttweb/`, and `ProxyPass /sttweb/ ... /` strips the prefix — the app has no
