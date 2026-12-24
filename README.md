@@ -169,11 +169,14 @@ a2enmod proxy proxy_http headers ssl
     # ... your SSL configuration ...
 
     ProxyPreserveHost On
-    ProxyPass        / http://127.0.0.1:8000/ retry=1 timeout=600
+    # Long recordings can take longer than real time to transcribe; a too-short
+    # proxy timeout aborts the browser request while the server keeps working.
+    # retry=0 avoids re-submitting a timed-out POST and duplicating GPU work.
+    ProxyPass        / http://127.0.0.1:8000/ retry=0 timeout=3600
     ProxyPassReverse / http://127.0.0.1:8000/
 
-    # Transcriptions of long files can take minutes:
-    ProxyTimeout 900
+    # Keep this >= ProxyPass timeout and >= STTWEB_MAX_SECONDS:
+    ProxyTimeout 3600
     # If you globally limit request bodies, raise it for this vhost:
     LimitRequestBody 0
 </VirtualHost>
@@ -182,7 +185,7 @@ a2enmod proxy proxy_http headers ssl
 **Under a sub-path** (e.g. `https://example.com/sttweb/`):
 
 ```apache
-    ProxyPass        /sttweb/ http://127.0.0.1:8000/ retry=1 timeout=600
+    ProxyPass        /sttweb/ http://127.0.0.1:8000/ retry=0 timeout=3600
     ProxyPassReverse /sttweb/ http://127.0.0.1:8000/
 ```
 
@@ -263,13 +266,16 @@ STTWEB_MODEL=openai/whisper-small
 - **The language selected in the web UI (`de`/`en`) is enforced** for every
   transcription: the frontend sends `?language=de` or `?language=en` with each
   request, and Whisper is called with that language forced (no auto-detection).
-  Switching the UI language and clicking „Erneut transkribieren“ / “Transcribe
-  again” re-transcribes with the new language. `/api/health` reports
+  If the parameter is omitted, `de` (the UI's default) is used. Switching the
+  UI language and clicking „Erneut transkribieren“ / “Transcribe again”
+  re-transcribes with the new language. `/api/health` reports
   `"backend": "whisper"` and the UI shows which language is enforced.
 - Word-level timestamps are produced by Whisper's alignment heads, so clicking
   words and word highlighting work the same way as with Parakeet. Long audio
   uses Whisper's built-in long-form generation (`STTWEB_CHUNK_SECONDS` and
-  `STTWEB_LEADING_TRIM_SECONDS` only apply to Parakeet).
+  `STTWEB_LEADING_TRIM_SECONDS` only apply to Parakeet). Progress (percentage,
+  elapsed time, ETA) is logged server-side roughly every 30 s — follow with
+  `docker compose logs -f`.
 
 ## GPU notes (T4, 16 GB VRAM)
 
@@ -297,8 +303,8 @@ STTWEB_MODEL=openai/whisper-small
 
 - `GET /api/health` → `{"status": "ok", "model_loaded": bool, "device": str, "model_id": str, "backend": str}`
 - `POST /api/transcribe` — body: raw audio bytes (any ffmpeg-decodable format);
-  optional query parameter `?language=de|en` (required with `STTWEB_BACKEND=whisper`,
-  ignored by Parakeet)
+  optional query parameter `?language=de|en` (forced by Whisper, defaults to
+  `de`; ignored by Parakeet)
   → `{"text": str, "words": [{"word": str, "start": float, "end": float}, ...], "duration": float}`
   (timestamps in seconds, relative to the start of the audio)
 - Requests are queued and executed one at a time (single GPU); while the model
@@ -357,3 +363,10 @@ sttweb/
   *start with* `/sttweb/`; the slash-less URL falls through to the
   DocumentRoot. Use the slash version, or add the `RedirectMatch` shown in
   the Apache section.
+- **"Transcription failed: HTTP 504" (or an empty message) on long files while
+  the GPU is still busy** — Apache's proxy timed out waiting for the response
+  (`ProxyPass ... timeout=...` / `ProxyTimeout`, often 600/900 s) and returned
+  504; the server keeps transcribing in the background. Raise the proxy
+  timeouts (e.g. `3600`, see Apache section) and set `retry=0` so a timed-out
+  POST is not re-submitted. Follow progress in `docker compose logs -f` —
+  Whisper logs its percentage, elapsed time and ETA roughly every 30 s.

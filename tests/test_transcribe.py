@@ -248,7 +248,7 @@ def test_make_transcriber_selects_backend():
     assert isinstance(make_transcriber(Settings(backend="whisper")), WhisperTranscriber)
 
 
-def test_whisper_transcriber_forces_language_and_builds_word_timestamps(monkeypatch):
+def test_whisper_transcriber_forces_language_and_builds_word_timestamps(monkeypatch, caplog):
     transcriber = WhisperTranscriber(Settings(backend="whisper", model_id="openai/whisper-small"))
     monkeypatch.setattr(transcriber, "load", lambda: None)
 
@@ -256,6 +256,9 @@ def test_whisper_transcriber_forces_language_and_builds_word_timestamps(monkeypa
 
     def fake_pipe(audio, **kwargs):
         calls.append((audio.size, kwargs))
+        # Whisper calls monitor_progress with a (batch, 2) tensor of
+        # (current_frame, total_frames); numpy works for this fake too.
+        kwargs["monitor_progress"](np.array([[50.0, 100.0]]))
         return {
             "text": "Hallo Welt!",
             "chunks": [
@@ -267,11 +270,16 @@ def test_whisper_transcriber_forces_language_and_builds_word_timestamps(monkeypa
 
     transcriber._pipe = fake_pipe
     audio = np.zeros(SAMPLE_RATE, dtype=np.float32)
-    result = transcriber.transcribe(audio, language="de")
+    with caplog.at_level("INFO", logger="sttweb.transcribe"):
+        result = transcriber.transcribe(audio, language="de")
 
-    assert calls == [(SAMPLE_RATE, {
-        "return_timestamps": "word", "language": "de", "task": "transcribe",
-    })]
+    assert len(calls) == 1
+    assert calls[0][0] == SAMPLE_RATE
+    assert calls[0][1]["return_timestamps"] == "word"
+    assert calls[0][1]["language"] == "de"
+    assert calls[0][1]["task"] == "transcribe"
+    assert "Whisper progress (language=de): 50%" in caplog.text
+    assert "Whisper transcription finished: 2 words" in caplog.text
     assert result.words == [Word("Hallo", 0.1, 0.5), Word("Welt!", 0.6, 1.1)]
     assert result.text == "Hallo Welt!"
     assert result.duration == pytest.approx(1.0)

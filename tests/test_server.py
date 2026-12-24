@@ -113,8 +113,11 @@ def test_static_ui_is_served(client_factory):
     resp = client.get("/")
     assert resp.status_code == 200
     assert "Sprache-zu-Text" in resp.text
-    assert client.get("/app.js").status_code == 200
-    assert client.get("/style.css").status_code == 200
+    assert resp.headers["cache-control"] == "no-cache"
+    for path in ("/app.js", "/style.css"):
+        asset = client.get(path)
+        assert asset.status_code == 200
+        assert asset.headers["cache-control"] == "no-cache"
 
 
 def _basic_header(user: str, password: str) -> str:
@@ -172,13 +175,13 @@ def test_health_reports_backend(client_factory):
     assert client.get("/api/health").json()["backend"] == "whisper"
 
 
-def test_whisper_requires_language(client_factory):
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/transcribe?language="])
+def test_whisper_defaults_to_ui_language_when_omitted(client_factory, url):
     transcriber = FakeWhisperTranscriber()
     client = client_factory(Settings(backend="whisper"), transcriber)
-    resp = client.post("/api/transcribe", content=b"fake-audio-bytes")
-    assert resp.status_code == 400
-    assert "language" in resp.json()["detail"]
-    assert transcriber.languages == []
+    resp = client.post(url, content=b"fake-audio-bytes")
+    assert resp.status_code == 200
+    assert transcriber.languages == ["de"]
 
 
 @pytest.mark.parametrize("backend", ["parakeet", "whisper"])

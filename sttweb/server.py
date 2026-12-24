@@ -98,7 +98,12 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
                     status_code=401,
                     headers={"WWW-Authenticate": f'Basic realm="{AUTH_REALM}"'},
                 )
-        return await call_next(request)
+        response = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            # Always revalidate the UI assets so a browser never keeps running
+            # an old app.js (e.g. one that does not send ?language=...).
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     @app.get("/api/health")
     async def health() -> dict:
@@ -112,19 +117,13 @@ def create_app(settings: Settings | None = None, transcriber: object | None = No
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request) -> JSONResponse:
-        language = request.query_params.get("language")
-        if language is not None:
-            language = language.strip().lower()
-            if language not in VALID_LANGUAGES:
-                return JSONResponse(
-                    {"detail": f"unsupported language {language!r}; "
-                               f"must be one of {sorted(VALID_LANGUAGES)}"},
-                    status_code=400,
-                )
-        elif settings.is_whisper:
+        # Default to "de" (the UI's default language) so older frontends and
+        # direct API callers also work; the UI always sends its selected language.
+        language = (request.query_params.get("language") or "").strip().lower() or "de"
+        if language not in VALID_LANGUAGES:
             return JSONResponse(
-                {"detail": "Whisper requires ?language=de or ?language=en "
-                           "(the language selected in the web UI)"},
+                {"detail": f"unsupported language {language!r}; "
+                           f"must be one of {sorted(VALID_LANGUAGES)}"},
                 status_code=400,
             )
 

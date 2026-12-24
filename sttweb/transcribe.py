@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -222,7 +223,11 @@ class Transcriber:
 
         words: list[Word] = []
         for index, chunk in enumerate(chunks):
-            words.extend(self._transcribe_chunk(chunk, offset + index * self.settings.chunk_seconds))
+            chunk_offset = offset + index * self.settings.chunk_seconds
+            if len(chunks) > 1:
+                logger.info("Transcribing chunk %d/%d (offset %0.0f s) ...",
+                            index + 1, len(chunks), chunk_offset)
+            words.extend(self._transcribe_chunk(chunk, chunk_offset))
         return words
 
     def _transcribe_chunk(self, audio: np.ndarray, offset: float) -> list[Word]:
@@ -321,17 +326,54 @@ class WhisperTranscriber:
             )
         self.load()
 
+        started = time.monotonic()
+        total_seconds = duration_seconds(audio)
+        logger.info("Transcribing %0.1f s of audio with Whisper (language=%s) ...",
+                    total_seconds, language)
+
+        feature_extractor = getattr(self._pipe, "feature_extractor", None)
+        seconds_per_frame = (
+            feature_extractor.hop_length / feature_extractor.sampling_rate
+            if feature_extractor is not None else 0.01
+        )
+        last_log = 0.0
+        last_pct = -10.0
+
+        def monitor_progress(progress):
+            """Called by Whisper long-form generation once per 30 s segment."""
+            nonlocal last_log, last_pct
+            done = float(progress[0, 0].item())
+            total = float(progress[0, 1].item())
+            if done <= 0:
+                return  # initial callback before any segment has been processed
+            pct = 100.0 * done / max(total, 1.0)
+            elapsed = time.monotonic() - started
+            # Log at least every 30 s of wall time or every 10% of progress,
+            # so long files produce a steady stream of server-side updates.
+            if elapsed - last_log < 30.0 and pct - last_pct < 10.0:
+                return
+            last_log, last_pct = elapsed, pct
+            done_s, total_s = done * seconds_per_frame, total * seconds_per_frame
+            rate = done_s / elapsed if elapsed > 0 else 0.0
+            eta = (total_s - done_s) / rate if rate > 0 else 0.0
+            logger.info("Whisper progress (language=%s): %0.0f%% (%0.0f/%0.0f s audio), "
+                        "elapsed %0.0f s, ETA %0.0f s",
+                        language, pct, done_s, total_s, elapsed, eta)
+
         result = self._pipe(
             audio,
             return_timestamps="word",
             language=language,
             task="transcribe",
+            monitor_progress=monitor_progress,
         )
         words = [
             Word(str(chunk["text"]).strip(), float(chunk["timestamp"][0]), float(chunk["timestamp"][1]))
             for chunk in result.get("chunks", [])
             if str(chunk["text"]).strip()
         ]
+        logger.info("Whisper transcription finished: %d words in %0.1f s.",
+                    len(words), time.monotonic() - started)
         return TranscriptionResult(
             text=" ".join(word.word for word in words),
             words=words,

@@ -318,7 +318,9 @@ async function transcribeCurrent() {
     });
     if (myId !== transcribeId) return;  // a newer transcription was started
     if (!resp.ok) {
-      let detail = resp.statusText;
+      // HTTP/2 responses can have an empty statusText (e.g. a 504 from a
+      // reverse proxy), so fall back to the numeric status code.
+      let detail = resp.statusText || "HTTP " + resp.status;
       try {
         const data = await resp.json();
         if (data.detail) detail = data.detail;
